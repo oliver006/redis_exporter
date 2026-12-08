@@ -82,6 +82,9 @@ type Options struct {
 	DisableExportingKeyValues      bool
 	ExcludeLatencyHistogramMetrics bool
 	ExcludeSlowlogMetrics          bool
+	InclSlowlogCommandMetrics      bool
+	SlowlogCommandsCount           int64
+	SlowlogCommandsMaxDistinct     int64
 	ExcludeCommandlogMetrics       bool
 	RedactConfigMetrics            bool
 	InclSystemMetrics              bool
@@ -687,6 +690,9 @@ func NewRedisExporter(uri string, opts Options) (*Exporter, error) {
 		"commandlog_slow_length":                             {txt: `Total entries in the slow command log`},
 		"slowlog_last_id":                                    {txt: `Last id of slowlog`},
 		"slowlog_length":                                     {txt: `Total slowlog`},
+		"slowlog_command_calls_total":                        {txt: `Total number of slowlog entries per command, counted since the exporter first saw the target`, lbls: []string{"cmd"}},
+		"slowlog_command_duration_seconds_total":             {txt: `Total execution time in seconds of slowlog entries per command, counted since the exporter first saw the target`, lbls: []string{"cmd"}},
+		"slowlog_missed_entries_total":                       {txt: `Total number of slowlog entries that left the slowlog between two scrapes, per-command slowlog counts are too low by this amount`},
 		"slowlog_commands_duration_seconds_max":              {txt: `Maximum execution time in seconds among slowlogged commands`},
 		"slowlog_commands_duration_seconds_total":            {txt: `Total execution time in seconds of slowlogged commands`},
 		"slowlog_commands_total":                             {txt: `Total number of commands written to the slowlog`},
@@ -1018,6 +1024,9 @@ func (e *Exporter) scrapeRedisHost(ch chan<- prometheus.Metric) error {
 
 	if !e.options.ExcludeSlowlogMetrics {
 		e.extractSlowLogMetrics(ch, c)
+		if e.options.InclSlowlogCommandMetrics {
+			e.extractSlowLogCommandMetrics(ch, c)
+		}
 	}
 	if !e.options.ExcludeCommandlogMetrics {
 		e.extractCommandLogMetrics(ch, c)

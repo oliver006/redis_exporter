@@ -207,6 +207,9 @@ func main() {
 		disableExportingKeyValues      = flag.Bool("disable-exporting-key-values", getEnvBool("REDIS_EXPORTER_DISABLE_EXPORTING_KEY_VALUES", false), "Whether to disable values of keys stored in redis as labels or not when using check-keys/check-single-key")
 		excludeLatencyHistogramMetrics = flag.Bool("exclude-latency-histogram-metrics", getEnvBool("REDIS_EXPORTER_EXCLUDE_LATENCY_HISTOGRAM_METRICS", false), "Do not try to collect latency histogram metrics")
 		excludeSlowlogMetrics          = flag.Bool("exclude-slowlog-metrics", getEnvBool("REDIS_EXPORTER_EXCLUDE_SLOWLOG_METRICS", false), "Do not try to collect slowlog metrics (skips the SLOWLOG commands)")
+		inclSlowlogCommandMetrics      = flag.Bool("include-slowlog-command-metrics", getEnvBool("REDIS_EXPORTER_INCL_SLOWLOG_COMMAND_METRICS", false), "Whether to aggregate the recent SLOWLOG entries by command name (first word only)")
+		slowlogCommandsCount           = flag.Int64("slowlog-commands-count", getEnvInt64("REDIS_EXPORTER_SLOWLOG_COMMANDS_COUNT", 128), "Number of SLOWLOG entries to read on every scrape when include-slowlog-command-metrics is set, should be at least slowlog-max-len")
+		slowlogCommandsMaxDistinct     = flag.Int64("slowlog-commands-max-distinct", getEnvInt64("REDIS_EXPORTER_SLOWLOG_COMMANDS_MAX_DISTINCT", 50), "Maximum number of distinct command names per target for the slowlog command metrics, further names are aggregated in cmd=\"overflow\"")
 		excludeCommandlogMetrics       = flag.Bool("exclude-commandlog-metrics", getEnvBool("REDIS_EXPORTER_EXCLUDE_COMMANDLOG_METRICS", false), "Do not try to collect commandlog metrics (skips the COMMANDLOG commands and the support probe)")
 		redactConfigMetrics            = flag.Bool("redact-config-metrics", getEnvBool("REDIS_EXPORTER_REDACT_CONFIG_METRICS", true), "Whether to redact config settings that include potentially sensitive information like passwords")
 		inclSystemMetrics              = flag.Bool("include-system-metrics", getEnvBool("REDIS_EXPORTER_INCL_SYSTEM_METRICS", false), "Whether to include system metrics like e.g. redis_total_system_memory_bytes")
@@ -288,6 +291,9 @@ func main() {
 			DisableExportingKeyValues:      *disableExportingKeyValues,
 			ExcludeLatencyHistogramMetrics: *excludeLatencyHistogramMetrics,
 			ExcludeSlowlogMetrics:          *excludeSlowlogMetrics,
+			InclSlowlogCommandMetrics:      *inclSlowlogCommandMetrics,
+			SlowlogCommandsCount:           *slowlogCommandsCount,
+			SlowlogCommandsMaxDistinct:     *slowlogCommandsMaxDistinct,
 			ExcludeCommandlogMetrics:       *excludeCommandlogMetrics,
 			RedactConfigMetrics:            *redactConfigMetrics,
 			SetClientName:                  *setClientName,
