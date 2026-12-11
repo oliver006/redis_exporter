@@ -194,17 +194,16 @@ func (e *Exporter) processSentinelSlaves(ch chan<- prometheus.Metric, slaveDetai
 			continue
 		}
 
-		slaveFlags, ok := slaveDetailMap["flags"]
-		if !ok {
-			continue
+		slaveFlags, flagsFound := slaveDetailMap["flags"]
+		slaveUp := flagsFound && !strings.Contains(slaveFlags, "o_down") && !strings.Contains(slaveFlags, "s_down")
+
+		if len(labels) >= 2 {
+			e.registerSentinelSlaveMetrics(ch, slaveDetailMap, flagsFound, slaveUp, labels[0], labels[1])
 		}
-		if strings.Contains(slaveFlags, "o_down") {
-			continue
+
+		if slaveUp {
+			masterOkSlaves = masterOkSlaves + 1
 		}
-		if strings.Contains(slaveFlags, "s_down") {
-			continue
-		}
-		masterOkSlaves = masterOkSlaves + 1
 	}
 	if len(labels) >= 2 {
 		e.registerConstMetricGauge(ch, "sentinel_master_ok_slaves", float64(masterOkSlaves), labels...)
@@ -248,4 +247,52 @@ func parseSentinelMasterString(master string, masterInfo string) (masterName str
 	ok = true
 
 	return
+}
+
+// registerSentinelSlaveMetrics exports per-replica metrics from one SENTINEL SLAVES entry.
+// Fields missing from the reply are skipped instead of being reported as 0.
+func (e *Exporter) registerSentinelSlaveMetrics(ch chan<- prometheus.Metric, slaveDetailMap map[string]string, flagsFound bool, slaveUp bool, masterName string, masterAddr string) {
+	slaveIp, okIp := slaveDetailMap["ip"]
+	slavePort, okPort := slaveDetailMap["port"]
+	if !okIp || !okPort {
+		return
+	}
+	slaveAddr := slaveIp + ":" + slavePort
+
+	if flagsFound {
+		e.registerConstMetricGauge(ch, "sentinel_slave_up", boolToFloat(slaveUp), masterName, masterAddr, slaveAddr)
+	}
+
+	if linkStatus, ok := slaveDetailMap["master-link-status"]; ok {
+		e.registerConstMetricGauge(ch, "sentinel_slave_master_link_up", boolToFloat(linkStatus == "ok"), masterName, masterAddr, slaveAddr)
+	}
+
+	if v, ok := slaveDetailMap["master-link-down-time"]; ok {
+		if ms, err := strconv.ParseFloat(v, 64); err == nil {
+			e.registerConstMetricGauge(ch, "sentinel_slave_master_link_down_seconds", ms/1000.0, masterName, masterAddr, slaveAddr)
+		}
+	}
+
+	priority, ok := slaveDetailMap["slave-priority"]
+	if !ok {
+		priority, ok = slaveDetailMap["replica-priority"]
+	}
+	if ok {
+		if val, err := strconv.ParseFloat(priority, 64); err == nil {
+			e.registerConstMetricGauge(ch, "sentinel_slave_priority", val, masterName, masterAddr, slaveAddr)
+		}
+	}
+
+	if v, ok := slaveDetailMap["slave-repl-offset"]; ok {
+		if val, err := strconv.ParseFloat(v, 64); err == nil {
+			e.registerConstMetricGauge(ch, "sentinel_slave_repl_offset", val, masterName, masterAddr, slaveAddr)
+		}
+	}
+}
+
+func boolToFloat(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
 }

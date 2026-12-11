@@ -725,3 +725,93 @@ func TestSentinelScrapeAllConfig(t *testing.T) {
 		}
 	}
 }
+
+// TestSentinelSlaveMetrics verifies the per-replica metrics built from SENTINEL SLAVES (no live Sentinel required).
+func TestSentinelSlaveMetrics(t *testing.T) {
+	e, err := NewRedisExporter("redis://localhost:26379", Options{Namespace: "test"})
+	if err != nil {
+		t.Fatalf("NewRedisExporter: %v", err)
+	}
+
+	slaveDetails := []any{
+		// healthy replica
+		[]any{
+			[]byte("name"), []byte("10.0.0.2:6379"),
+			[]byte("ip"), []byte("10.0.0.2"),
+			[]byte("port"), []byte("6379"),
+			[]byte("flags"), []byte("slave"),
+			[]byte("master-link-down-time"), []byte("0"),
+			[]byte("master-link-status"), []byte("ok"),
+			[]byte("slave-priority"), []byte("100"),
+			[]byte("slave-repl-offset"), []byte("765829"),
+		},
+		// replica that is down, has lost its master link and can never be promoted
+		[]any{
+			[]byte("name"), []byte("10.0.0.3:6379"),
+			[]byte("ip"), []byte("10.0.0.3"),
+			[]byte("port"), []byte("6379"),
+			[]byte("flags"), []byte("s_down,slave"),
+			[]byte("master-link-down-time"), []byte("12500"),
+			[]byte("master-link-status"), []byte("err"),
+			[]byte("slave-priority"), []byte("0"),
+			[]byte("slave-repl-offset"), []byte("700000"),
+		},
+		// replica without ip/port: no per-replica metrics
+		[]any{
+			[]byte("flags"), []byte("slave"),
+			[]byte("slave-priority"), []byte("100"),
+		},
+	}
+
+	chM := make(chan prometheus.Metric, 64)
+	go func() {
+		e.processSentinelSlaves(chM, slaveDetails, "mymaster", "10.0.0.1:6379")
+		close(chM)
+	}()
+
+	got := map[string]float64{}
+	for m := range chM {
+		pb := &dto.Metric{}
+		if err := m.Write(pb); err != nil {
+			t.Fatalf("write metric: %v", err)
+		}
+		desc := m.Desc().String()
+		name := desc[strings.Index(desc, `fqName: "`)+len(`fqName: "`):]
+		name = name[:strings.Index(name, `"`)]
+		key := name
+		for _, l := range pb.GetLabel() {
+			if l.GetName() == "slave_address" {
+				key += "|" + l.GetValue()
+			}
+		}
+		got[key] = pb.GetGauge().GetValue()
+	}
+
+	want := map[string]float64{
+		"test_sentinel_slave_up|10.0.0.2:6379":                       1,
+		"test_sentinel_slave_master_link_up|10.0.0.2:6379":           1,
+		"test_sentinel_slave_master_link_down_seconds|10.0.0.2:6379": 0,
+		"test_sentinel_slave_priority|10.0.0.2:6379":                 100,
+		"test_sentinel_slave_repl_offset|10.0.0.2:6379":              765829,
+		"test_sentinel_slave_up|10.0.0.3:6379":                       0,
+		"test_sentinel_slave_master_link_up|10.0.0.3:6379":           0,
+		"test_sentinel_slave_master_link_down_seconds|10.0.0.3:6379": 12.5,
+		"test_sentinel_slave_priority|10.0.0.3:6379":                 0,
+		"test_sentinel_slave_repl_offset|10.0.0.3:6379":              700000,
+		"test_sentinel_master_ok_slaves":                             2,
+	}
+
+	for k, v := range want {
+		gv, ok := got[k]
+		if !ok {
+			t.Errorf("missing metric %s", k)
+			continue
+		}
+		if gv != v {
+			t.Errorf("metric %s: want %v, got %v", k, v, gv)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("expected %d metrics, got %d: %v", len(want), len(got), got)
+	}
+}
