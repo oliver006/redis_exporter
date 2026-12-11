@@ -926,10 +926,17 @@ func (e *Exporter) scrapeRedisHost(ch chan<- prometheus.Metric) error {
 		e.instanceRole = getInstanceRoleFromInfo(infoAll)
 	}
 
+	// Sentinel doesn't implement CONFIG, LATENCY, SLOWLOG or COMMANDLOG.
+	// Sending them anyway makes Sentinel count an error reply on every scrape,
+	// which inflates total_error_replies, so skip them for Sentinel targets.
+	isSentinel := strings.Contains(infoAll, "# Sentinel")
+
 	dbCount := 0
 	var config map[string]string
 	if e.options.ConfigCommandName == "-" {
 		log.Debugf("Skipping extractConfigMetrics()")
+	} else if isSentinel {
+		log.Debugf("Skipping extractConfigMetrics() for Sentinel")
 	} else {
 		if cfg, err := redis.StringMap(doRedisCmd(c, e.options.ConfigCommandName, "GET", "*")); err == nil {
 			config = cfg
@@ -972,7 +979,7 @@ func (e *Exporter) scrapeRedisHost(ch chan<- prometheus.Metric) error {
 
 	role := e.extractInfoMetrics(ch, infoAll, dbCount)
 
-	if !e.options.ExcludeLatencyHistogramMetrics {
+	if !e.options.ExcludeLatencyHistogramMetrics && !isSentinel {
 		e.extractLatencyMetrics(ch, infoAll, c)
 	}
 
@@ -1016,10 +1023,10 @@ func (e *Exporter) scrapeRedisHost(ch chan<- prometheus.Metric) error {
 		log.Infof("skipping checkKeys metrics, role: %s  flag: %#v", role, e.options.SkipCheckKeysForRoleMaster)
 	}
 
-	if !e.options.ExcludeSlowlogMetrics {
+	if !e.options.ExcludeSlowlogMetrics && !isSentinel {
 		e.extractSlowLogMetrics(ch, c)
 	}
-	if !e.options.ExcludeCommandlogMetrics {
+	if !e.options.ExcludeCommandlogMetrics && !isSentinel {
 		e.extractCommandLogMetrics(ch, c)
 	}
 
@@ -1027,7 +1034,7 @@ func (e *Exporter) scrapeRedisHost(ch chan<- prometheus.Metric) error {
 		e.extractKeyGroupMetrics(ch, scanConn, dbCount)
 	}
 
-	if strings.Contains(infoAll, "# Sentinel") {
+	if isSentinel {
 		e.extractSentinelMetrics(ch, c)
 
 		e.extractSentinelConfig(ch, c)
