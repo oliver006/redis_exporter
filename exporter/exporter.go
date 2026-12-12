@@ -809,6 +809,29 @@ func (e *Exporter) Collect(ch chan<- prometheus.Metric) {
 	ch <- e.targetScrapeRequestErrors
 }
 
+func parseConfig(reply any, err error) (map[string]string, error) {
+	values, err := redis.Values(reply, err)
+	if err != nil {
+		return nil, err
+	}
+	if len(values)%2 != 0 {
+		return nil, fmt.Errorf("odd number of elements in CONFIG GET reply")
+	}
+
+	config := make(map[string]string, len(values)/2)
+	for i := 0; i < len(values); i += 2 {
+		key, err := redis.String(values[i], nil)
+		if err != nil {
+			return nil, err
+		}
+		// KeyDB can return arrays for individual settings such as tls-allowlist.
+		if value, err := redis.String(values[i+1], nil); err == nil {
+			config[key] = value
+		}
+	}
+	return config, nil
+}
+
 func (e *Exporter) extractConfigMetrics(ch chan<- prometheus.Metric, config map[string]string) (dbCount int, err error) {
 	for strKey, strVal := range config {
 		if strKey == "databases" {
@@ -931,7 +954,7 @@ func (e *Exporter) scrapeRedisHost(ch chan<- prometheus.Metric) error {
 	if e.options.ConfigCommandName == "-" {
 		log.Debugf("Skipping extractConfigMetrics()")
 	} else {
-		if cfg, err := redis.StringMap(doRedisCmd(c, e.options.ConfigCommandName, "GET", "*")); err == nil {
+		if cfg, err := parseConfig(doRedisCmd(c, e.options.ConfigCommandName, "GET", "*")); err == nil {
 			config = cfg
 			dbCount, err = e.extractConfigMetrics(ch, cfg)
 			if err != nil {

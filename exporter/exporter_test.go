@@ -356,6 +356,38 @@ func TestDescribeEmitsMappedMetricsOnce(t *testing.T) {
 	}
 }
 
+func TestConfigMetricsSkipNonStringValues(t *testing.T) {
+	addr := startClusterDatabaseServer(t, func(args []string, _ *int, _ *bool, _ string) string {
+		switch args[0] {
+		case "INFO":
+			return "+redis_version:7.0.0\r\n"
+		case "CONFIG":
+			// KeyDB returns an empty array for tls-allowlist.
+			return "*6\r\n$10\r\nmaxclients\r\n$3\r\n100\r\n" +
+				"$13\r\ntls-allowlist\r\n*0\r\n" +
+				"$9\r\nmaxmemory\r\n$4\r\n1024\r\n"
+		default:
+			return "*0\r\n"
+		}
+	})
+	e, err := NewRedisExporter("redis://"+addr, Options{Namespace: "test", InclConfigMetrics: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(e)
+	defer ts.Close()
+
+	body := downloadURL(t, ts.URL+"/metrics")
+	for _, want := range []string{"test_config_maxclients 100", "test_config_maxmemory 1024"} {
+		if !strings.Contains(body, want+"\n") {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if strings.Contains(body, "tls-allowlist") {
+		t.Error("unexpected metric for tls-allowlist")
+	}
+}
+
 func TestIncludeConfigMetrics(t *testing.T) {
 	for _, inc := range []bool{false, true} {
 		e, _ := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test", InclConfigMetrics: inc})
