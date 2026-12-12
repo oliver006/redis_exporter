@@ -806,6 +806,13 @@ func TestSentinelSlaveMetrics(t *testing.T) {
 			[]byte("slave-priority"), []byte("0"),
 			[]byte("slave-repl-offset"), []byte("700000"),
 		},
+		// IPv6 replica: the address is bracketed
+		[]any{
+			[]byte("ip"), []byte("fd00::4"),
+			[]byte("port"), []byte("6379"),
+			[]byte("flags"), []byte("slave"),
+			[]byte("slave-priority"), []byte("100"),
+		},
 		// replica without ip/port: no per-replica metrics
 		[]any{
 			[]byte("flags"), []byte("slave"),
@@ -848,7 +855,9 @@ func TestSentinelSlaveMetrics(t *testing.T) {
 		"test_sentinel_slave_master_link_down_seconds|10.0.0.3:6379": 12.5,
 		"test_sentinel_slave_priority|10.0.0.3:6379":                 0,
 		"test_sentinel_slave_repl_offset|10.0.0.3:6379":              700000,
-		"test_sentinel_master_ok_slaves":                             2,
+		"test_sentinel_slave_up|[fd00::4]:6379":                      1,
+		"test_sentinel_slave_priority|[fd00::4]:6379":                100,
+		"test_sentinel_master_ok_slaves":                             3,
 	}
 
 	for k, v := range want {

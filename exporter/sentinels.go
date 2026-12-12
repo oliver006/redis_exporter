@@ -1,6 +1,7 @@
 package exporter
 
 import (
+	"net"
 	"regexp"
 	"strconv"
 	"strings"
@@ -257,7 +258,7 @@ func (e *Exporter) registerSentinelSlaveMetrics(ch chan<- prometheus.Metric, sla
 	if !okIp || !okPort {
 		return
 	}
-	slaveAddr := slaveIp + ":" + slavePort
+	slaveAddr := net.JoinHostPort(slaveIp, slavePort)
 
 	if flagsFound {
 		e.registerConstMetricGauge(ch, "sentinel_slave_up", boolToFloat(slaveUp), masterName, masterAddr, slaveAddr)
