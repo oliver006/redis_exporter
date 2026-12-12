@@ -827,6 +827,8 @@ func parseConfig(reply any, err error) (map[string]string, error) {
 		// KeyDB can return arrays for individual settings such as tls-allowlist.
 		if value, err := redis.String(values[i+1], nil); err == nil {
 			config[key] = value
+		} else if items, err := redis.Strings(values[i+1], nil); err == nil {
+			config[key] = strings.Join(items, ",")
 		}
 	}
 	return config, nil

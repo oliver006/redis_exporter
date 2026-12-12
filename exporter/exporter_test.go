@@ -356,35 +356,48 @@ func TestDescribeEmitsMappedMetricsOnce(t *testing.T) {
 	}
 }
 
-func TestConfigMetricsSkipNonStringValues(t *testing.T) {
-	addr := startClusterDatabaseServer(t, func(args []string, _ *int, _ *bool, _ string) string {
-		switch args[0] {
-		case "INFO":
-			return "+redis_version:7.0.0\r\n"
-		case "CONFIG":
-			// KeyDB returns an empty array for tls-allowlist.
-			return "*6\r\n$10\r\nmaxclients\r\n$3\r\n100\r\n" +
-				"$13\r\ntls-allowlist\r\n*0\r\n" +
-				"$9\r\nmaxmemory\r\n$4\r\n1024\r\n"
-		default:
-			return "*0\r\n"
-		}
-	})
-	e, err := NewRedisExporter("redis://"+addr, Options{Namespace: "test", InclConfigMetrics: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ts := httptest.NewServer(e)
-	defer ts.Close()
+func TestConfigMetricsArrayValues(t *testing.T) {
+	for _, tc := range []struct {
+		name, reply, want string
+	}{
+		{"empty", "*0\r\n", `test_config_key_value{key="tls-allowlist",value=""} 1`},
+		{"populated", "*2\r\n$3\r\none\r\n$3\r\ntwo\r\n", `test_config_key_value{key="tls-allowlist",value="one,two"} 1`},
+		{"mixed", "*2\r\n$3\r\none\r\n:2\r\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			addr := startClusterDatabaseServer(t, func(args []string, _ *int, _ *bool, _ string) string {
+				switch args[0] {
+				case "INFO":
+					return "+redis_version:7.0.0\r\n"
+				case "CONFIG":
+					return "*6\r\n$10\r\nmaxclients\r\n$3\r\n100\r\n" +
+						"$13\r\ntls-allowlist\r\n" + tc.reply +
+						"$9\r\nmaxmemory\r\n$4\r\n1024\r\n"
+				default:
+					return "*0\r\n"
+				}
+			})
+			e, err := NewRedisExporter("redis://"+addr, Options{Namespace: "test", InclConfigMetrics: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ts := httptest.NewServer(e)
+			defer ts.Close()
 
-	body := downloadURL(t, ts.URL+"/metrics")
-	for _, want := range []string{"test_config_maxclients 100", "test_config_maxmemory 1024"} {
-		if !strings.Contains(body, want+"\n") {
-			t.Errorf("missing %s", want)
-		}
-	}
-	if strings.Contains(body, "tls-allowlist") {
-		t.Error("unexpected metric for tls-allowlist")
+			body := downloadURL(t, ts.URL+"/metrics")
+			for _, want := range []string{"test_config_maxclients 100", "test_config_maxmemory 1024"} {
+				if !strings.Contains(body, want+"\n") {
+					t.Errorf("missing %s", want)
+				}
+			}
+			if tc.want == "" {
+				if strings.Contains(body, "tls-allowlist") {
+					t.Error("unexpected metric for mixed array")
+				}
+			} else if !strings.Contains(body, tc.want+"\n") {
+				t.Errorf("missing %s", tc.want)
+			}
+		})
 	}
 }
 
