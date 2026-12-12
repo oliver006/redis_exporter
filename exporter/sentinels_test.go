@@ -212,6 +212,56 @@ func TestSentinelExtractInfoMetrics(t *testing.T) {
 	}
 }
 
+func sentinelTotalErrorReplies(t *testing.T, c redis.Conn) (int64, bool) {
+	t.Helper()
+	info, err := redis.String(doRedisCmd(c, "INFO", "STATS"))
+	if err != nil {
+		t.Fatalf("INFO STATS err: %s", err)
+	}
+	for _, line := range strings.Split(info, "\r\n") {
+		if v, ok := strings.CutPrefix(line, "total_error_replies:"); ok {
+			var n int64
+			if _, err := fmt.Sscan(v, &n); err != nil {
+				t.Fatalf("couldn't parse total_error_replies %q: %s", v, err)
+			}
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+func TestSentinelScrapeDoesNotGenerateErrorReplies(t *testing.T) {
+	addr := os.Getenv("TEST_VALKEY_SENTINEL_URI")
+	if addr == "" {
+		t.Skipf("TEST_VALKEY_SENTINEL_URI not set - skipping")
+	}
+
+	c, err := redis.DialURL(addr)
+	if err != nil {
+		t.Fatalf("Couldn't connect to %#v: %#v", addr, err)
+	}
+	defer c.Close()
+
+	before, ok := sentinelTotalErrorReplies(t, c)
+	if !ok {
+		t.Skipf("total_error_replies not reported by this Sentinel - skipping")
+	}
+
+	e, _ := NewRedisExporter(addr, Options{Namespace: "test"})
+	chM := make(chan prometheus.Metric)
+	go func() {
+		e.Collect(chM)
+		close(chM)
+	}()
+	for range chM {
+	}
+
+	after, _ := sentinelTotalErrorReplies(t, c)
+	if after != before {
+		t.Errorf("scraping Sentinel generated %d error replies, want 0", after-before)
+	}
+}
+
 type sentinelData struct {
 	k, v                  string
 	name, status, address string

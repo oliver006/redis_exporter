@@ -814,6 +814,31 @@ func (e *Exporter) Collect(ch chan<- prometheus.Metric) {
 	ch <- e.targetScrapeRequestErrors
 }
 
+func parseConfig(reply any, err error) (map[string]string, error) {
+	values, err := redis.Values(reply, err)
+	if err != nil {
+		return nil, err
+	}
+	if len(values)%2 != 0 {
+		return nil, fmt.Errorf("odd number of elements in CONFIG GET reply")
+	}
+
+	config := make(map[string]string, len(values)/2)
+	for i := 0; i < len(values); i += 2 {
+		key, err := redis.String(values[i], nil)
+		if err != nil {
+			return nil, err
+		}
+		// KeyDB can return arrays for individual settings such as tls-allowlist.
+		if value, err := redis.String(values[i+1], nil); err == nil {
+			config[key] = value
+		} else if items, err := redis.Strings(values[i+1], nil); err == nil {
+			config[key] = strings.Join(items, ",")
+		}
+	}
+	return config, nil
+}
+
 func (e *Exporter) extractConfigMetrics(ch chan<- prometheus.Metric, config map[string]string) (dbCount int, err error) {
 	for strKey, strVal := range config {
 		if strKey == "databases" {
@@ -931,12 +956,19 @@ func (e *Exporter) scrapeRedisHost(ch chan<- prometheus.Metric) error {
 		e.instanceRole = getInstanceRoleFromInfo(infoAll)
 	}
 
+	// Sentinel doesn't implement CONFIG, LATENCY, SLOWLOG or COMMANDLOG.
+	// Sending them anyway makes Sentinel count an error reply on every scrape,
+	// which inflates total_error_replies, so skip them for Sentinel targets.
+	isSentinel := strings.Contains(infoAll, "# Sentinel")
+
 	dbCount := 0
 	var config map[string]string
 	if e.options.ConfigCommandName == "-" {
 		log.Debugf("Skipping extractConfigMetrics()")
+	} else if isSentinel {
+		log.Debugf("Skipping extractConfigMetrics() for Sentinel")
 	} else {
-		if cfg, err := redis.StringMap(doRedisCmd(c, e.options.ConfigCommandName, "GET", "*")); err == nil {
+		if cfg, err := parseConfig(doRedisCmd(c, e.options.ConfigCommandName, "GET", "*")); err == nil {
 			config = cfg
 			dbCount, err = e.extractConfigMetrics(ch, cfg)
 			if err != nil {
@@ -977,7 +1009,7 @@ func (e *Exporter) scrapeRedisHost(ch chan<- prometheus.Metric) error {
 
 	role := e.extractInfoMetrics(ch, infoAll, dbCount)
 
-	if !e.options.ExcludeLatencyHistogramMetrics {
+	if !e.options.ExcludeLatencyHistogramMetrics && !isSentinel {
 		e.extractLatencyMetrics(ch, infoAll, c)
 	}
 
@@ -1021,10 +1053,10 @@ func (e *Exporter) scrapeRedisHost(ch chan<- prometheus.Metric) error {
 		log.Infof("skipping checkKeys metrics, role: %s  flag: %#v", role, e.options.SkipCheckKeysForRoleMaster)
 	}
 
-	if !e.options.ExcludeSlowlogMetrics {
+	if !e.options.ExcludeSlowlogMetrics && !isSentinel {
 		e.extractSlowLogMetrics(ch, c)
 	}
-	if !e.options.ExcludeCommandlogMetrics {
+	if !e.options.ExcludeCommandlogMetrics && !isSentinel {
 		e.extractCommandLogMetrics(ch, c)
 	}
 
@@ -1032,7 +1064,7 @@ func (e *Exporter) scrapeRedisHost(ch chan<- prometheus.Metric) error {
 		e.extractKeyGroupMetrics(ch, scanConn, dbCount)
 	}
 
-	if strings.Contains(infoAll, "# Sentinel") {
+	if isSentinel {
 		e.extractSentinelMetrics(ch, c)
 
 		e.extractSentinelConfig(ch, c)
