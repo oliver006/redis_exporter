@@ -166,3 +166,73 @@ func TestModuleVectorMetrics(t *testing.T) {
 		})
 	}
 }
+
+func TestUnmappedModuleMetrics(t *testing.T) {
+	e, err := NewRedisExporter("", Options{Namespace: "test", AppendInstanceRoleLabel: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.instanceRole = "master"
+	info := "# Modules\r\n" +
+		"search_vector_registry_entry_count:99\r\n" + // Reserved legacy alias, before its real source.
+		"search_vector_registry_entry_cnt:4\r\n" +
+		"search_vector_requests_count:0\r\n" +
+		"custom-events_cnt:5\r\n" +
+		"custom_events_total:9\r\n" + // Collides after sanitizing and normalizing.
+		"custom_temperature:-1.25\r\n" +
+		"custom_already_total:6\r\n" +
+		"custom_negative_count:-1\r\n" +
+		"custom_nan:NaN\r\n" +
+		"custom_inf_total:+Inf\r\n" +
+		"custom_server:host=localhost,status=healthy\r\n" +
+		"custom_healthy:true\r\n" +
+		"exporter_scrapes_total:1\r\n" +
+		"up:1\r\n"
+
+	// The same unknown fields must still be exposed on subsequent scrapes.
+	for scrape := range 2 {
+		want := map[string]struct {
+			kind dto.MetricType
+			val  float64
+		}{
+			"test_search_vector_registry_entry_count": {dto.MetricType_GAUGE, 4},
+			"test_search_vector_requests_total":       {dto.MetricType_COUNTER, 0},
+			"test_custom_events_total":                {dto.MetricType_COUNTER, 5},
+			"test_custom_temperature":                 {dto.MetricType_GAUGE, -1.25},
+			"test_custom_already_total":               {dto.MetricType_COUNTER, 6},
+		}
+		ch := make(chan prometheus.Metric, strings.Count(info, "\n"))
+		conn := &queuedRedisConn{replies: []redisReply{{value: []byte(info)}}}
+		e.extractModulesMetrics(ch, conn)
+		close(ch)
+		for m := range ch {
+			// Desc.String uses the form Desc{fqName: "name", ...}.
+			_, name, _ := strings.Cut(m.Desc().String(), `fqName: "`)
+			name, _, _ = strings.Cut(name, `"`)
+			expected, ok := want[name]
+			if !ok {
+				t.Errorf("scrape %d: unexpected or duplicate metric %q", scrape, name)
+				continue
+			}
+			delete(want, name)
+
+			var metric dto.Metric
+			if err := m.Write(&metric); err != nil {
+				t.Fatal(err)
+			}
+			if expected.kind == dto.MetricType_COUNTER {
+				if metric.Counter == nil || metric.Counter.GetValue() != expected.val {
+					t.Errorf("%s: want counter %v, got %s", name, expected.val, &metric)
+				}
+			} else if metric.Gauge == nil || metric.Gauge.GetValue() != expected.val {
+				t.Errorf("%s: want gauge %v, got %s", name, expected.val, &metric)
+			}
+			if len(metric.Label) != 1 || metric.Label[0].GetName() != "instance_role" || metric.Label[0].GetValue() != "master" {
+				t.Errorf("%s: want instance_role=master, got %v", name, metric.Label)
+			}
+		}
+		if len(want) != 0 {
+			t.Errorf("scrape %d: missing metrics %v", scrape, want)
+		}
+	}
+}

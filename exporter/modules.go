@@ -1,6 +1,8 @@
 package exporter
 
 import (
+	"math"
+	"strconv"
 	"strings"
 
 	"github.com/gomodule/redigo/redis"
@@ -11,22 +13,45 @@ import (
 func (e *Exporter) extractModulesMetrics(ch chan<- prometheus.Metric, c redis.Conn) {
 	info, err := redis.String(doRedisCmd(c, "INFO", "MODULES"))
 	if err != nil {
-		log.Errorf("extractSearchMetrics() err: %s", err)
+		log.Errorf("extractModulesMetrics() err: %s", err)
 		return
 	}
 
-	lines := strings.SplitSeq(info, "\r\n")
-	for line := range lines {
+	// Reserve existing names even when their source fields are absent this scrape.
+	reserved := map[string]bool{
+		"exporter_build_info":                    true,
+		"exporter_last_scrape_duration_seconds":  true,
+		"exporter_scrape_duration_seconds":       true,
+		"exporter_scrape_duration_seconds_count": true,
+		"exporter_scrape_duration_seconds_sum":   true,
+		"exporter_scrapes_total":                 true,
+		"target_scrape_request_errors_total":     true,
+	}
+	for _, name := range e.metricMapGauges {
+		reserved[name] = true
+	}
+	for _, name := range e.metricMapCounters {
+		reserved[name] = true
+	}
+	isReserved := func(name string) bool {
+		return reserved[name] || e.metricDescriptions[name] != nil
+	}
+	var labels, values []string
+	if e.options.AppendInstanceRoleLabel {
+		labels, values = []string{"instance_role"}, []string{e.instanceRole}
+	}
+
+	for line := range strings.SplitSeq(info, "\n") {
 		log.Debugf("info: %s", line)
 
-		split := strings.Split(line, ":")
-		if len(split) != 2 {
+		field, value, ok := strings.Cut(strings.TrimSuffix(line, "\r"), ":")
+		if !ok || field == "" || strings.HasPrefix(field, "#") {
 			continue
 		}
 
-		if split[0] == "module" {
+		if field == "module" {
 			// module format: 'module:name=<module-name>,ver=21005,api=1,filters=0,usedby=[],using=[],options=[]'
-			module := strings.Split(split[1], ",")
+			module := strings.Split(value, ",")
 			if len(module) != 7 {
 				continue
 			}
@@ -48,12 +73,50 @@ func (e *Exporter) extractModulesMetrics(ch chan<- prometheus.Metric, c redis.Co
 			continue
 		}
 
-		fieldKey := split[0]
-		fieldValue := split[1]
-
-		if !e.includeMetric(fieldKey) {
+		// Existing mappings win and retain their names, types, and parsing.
+		if e.metricMapGauges[field] != "" || e.metricMapCounters[field] != "" {
+			e.parseAndRegisterConstMetric(ch, field, value)
 			continue
 		}
-		e.parseAndRegisterConstMetric(ch, fieldKey, fieldValue)
+
+		v, err := strconv.ParseFloat(value, 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			continue
+		}
+
+		name := sanitizeMetricName(field)
+		if isReserved(name) {
+			continue
+		}
+		kind := prometheus.GaugeValue
+		// INFO does not provide metric types. Apply the convention only to unmapped fields.
+		for _, suffix := range []string{"_total", "_count", "_cnt"} {
+			if stem, ok := strings.CutSuffix(name, suffix); ok {
+				name = stem + "_total"
+				kind = prometheus.CounterValue
+				break
+			}
+		}
+		if kind == prometheus.CounterValue && v < 0 {
+			continue
+		}
+
+		// With no prefix, these families belong to the standard collectors.
+		if e.options.Namespace == "" && (strings.HasPrefix(name, "go_") || strings.HasPrefix(name, "process_")) {
+			continue
+		}
+		if isReserved(name) {
+			continue
+		}
+
+		// New fields are not cached: different module sets can appear on later scrapes.
+		desc := newMetricDescr(e.options.Namespace, name, name+" metric", labels)
+		metric, err := prometheus.NewConstMetric(desc, kind, v, values...)
+		if err != nil {
+			log.Debugf("extractModulesMetrics: %s", err)
+			continue
+		}
+		reserved[name] = true
+		ch <- metric
 	}
 }
