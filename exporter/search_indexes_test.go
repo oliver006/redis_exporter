@@ -1,12 +1,14 @@
 package exporter
 
 import (
+	"math"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/gomodule/redigo/redis"
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -129,6 +131,79 @@ func TestNewRedisExporterSearchIndexRegex(t *testing.T) {
 			})
 			if (err != nil) != tt.wantErr {
 				t.Errorf("NewRedisExporter() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestExtractSearchIndexesMetricsNaNAverages(t *testing.T) {
+	/*
+		RediSearch divides by zero for the averages of an index without any
+		documents, some versions print the result as "-nan".
+	*/
+	for _, nan := range []string{"-nan", "nan"} {
+		t.Run(nan, func(t *testing.T) {
+			e, err := NewRedisExporter("", Options{Namespace: "test", InclSearchIndexesMetrics: true})
+			if err != nil {
+				t.Fatalf("NewRedisExporter() err: %s", err)
+			}
+
+			conn := &queuedRedisConn{replies: []redisReply{
+				{value: []any{[]byte("empty_idx")}}, // FT._LIST
+				{value: []any{ // FT.INFO empty_idx
+					[]byte("index_name"), []byte("empty_idx"),
+					[]byte("num_docs"), []byte("0"),
+					[]byte("records_per_doc_avg"), []byte(nan),
+					[]byte("bytes_per_record_avg"), []byte(nan),
+					[]byte("offsets_per_term_avg"), []byte(nan),
+					[]byte("offset_bits_per_record_avg"), []byte("2.5"),
+					[]byte("percent_indexed"), []byte("1"),
+				}},
+			}}
+
+			ch := make(chan prometheus.Metric, 100)
+			e.extractSearchIndexesMetrics(ch, conn)
+			close(ch)
+
+			got := map[string]float64{}
+			for m := range ch {
+				d := &dto.Metric{}
+				if err := m.Write(d); err != nil {
+					t.Fatalf("metric.Write() err: %s", err)
+				}
+				if d.Gauge == nil {
+					continue
+				}
+				for _, name := range []string{
+					"num_docs",
+					"percent_indexed",
+					"avg_per_doc_records",
+					"avg_per_record_bytes",
+					"avg_per_term_offsets",
+					"avg_per_record_offset_bits",
+				} {
+					if strings.Contains(m.Desc().String(), "\"test_search_index_"+name+"\"") {
+						got[name] = d.GetGauge().GetValue()
+					}
+				}
+			}
+
+			for name, want := range map[string]float64{
+				"num_docs":                   0,
+				"percent_indexed":            1,
+				"avg_per_doc_records":        math.NaN(),
+				"avg_per_record_bytes":       math.NaN(),
+				"avg_per_term_offsets":       math.NaN(),
+				"avg_per_record_offset_bits": 2.5,
+			} {
+				val, ok := got[name]
+				if !ok {
+					t.Errorf("search_index_%s was *not* found but expected", name)
+					continue
+				}
+				if val != want && !(math.IsNaN(val) && math.IsNaN(want)) {
+					t.Errorf("search_index_%s = %v, want %v", name, val, want)
+				}
 			}
 		})
 	}
