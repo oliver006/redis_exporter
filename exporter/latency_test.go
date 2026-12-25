@@ -133,6 +133,8 @@ cmdstat_config|set:calls=3,usec=58,usec_per_call=19.33,rejected_calls=0,failed_c
 cmdstat_georadius_ro:calls=4,usec=120,usec_per_call=30.00,rejected_calls=0,failed_calls=0
 cmdstat_restore-asking:calls=2,usec=40,usec_per_call=20.00,rejected_calls=0,failed_calls=0
 cmdstat_client|no-evict:calls=1,usec=7,usec_per_call=7.00,rejected_calls=0,failed_calls=0
+cmdstat_json.get:calls=5,usec=250,usec_per_call=50.00,rejected_calls=0,failed_calls=0
+cmdstat_FT.SEARCH:calls=2,usec=900,usec_per_call=450.00,rejected_calls=0,failed_calls=0
 
 # Latencystats
 latency_percentiles_usec_pubsub|channels:p50=5.023,p99=5.023,p99.9=5.023
@@ -151,6 +153,8 @@ latency_percentiles_usec_config|set:p50=23.039,p99=27.007,p99.9=27.007`
 		"restore-asking":  40,
 		"client|no-evict": 7,
 		"client":          7,
+		"json.get":        250,
+		"FT.SEARCH":       900,
 	}
 
 	for cmd, expected := range testMap {
