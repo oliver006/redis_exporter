@@ -136,6 +136,18 @@ func (e *Exporter) connectToRedisClusterDatabase(db int) (redis.Conn, error) {
 		if err != nil {
 			return nil, redactURLError(err)
 		}
+		// redisc is given host:port only, so apply URL credentials like redis.DialURL does.
+		if u.User != nil {
+			username := u.User.Username()
+			if password, ok := u.User.Password(); ok {
+				if username != "" {
+					options = append(options, redis.DialUsername(username))
+				}
+				options = append(options, redis.DialPassword(password))
+			} else if username != "" {
+				options = append(options, redis.DialPassword(username))
+			}
+		}
 		if u.Port() == "" {
 			uri = u.Host + ":6379"
 		} else {
