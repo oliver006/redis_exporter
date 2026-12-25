@@ -966,3 +966,29 @@ func TestCheckKeysPipelinedTypeError(t *testing.T) {
 		t.Errorf("%d replies left unread", len(conn.replies))
 	}
 }
+
+func TestCheckKeysPipelinedSelectError(t *testing.T) {
+	/*
+		A SELECT error (e.g. a db index out of range) must not leave the replies for
+		that db's keys unread, the next db would read them as its own.
+	*/
+	e, _ := NewRedisExporter("redis://localhost:6379", Options{Namespace: "test"})
+
+	conn := &pipelinedRedisConn{queuedRedisConn: queuedRedisConn{replies: []redisReply{
+		{err: redis.Error("ERR DB index is out of range")}, // SELECT 99
+		{value: "list"},     // TYPE jobs, answered from the previously selected db
+		{value: int64(128)}, // MEMORY USAGE jobs
+		{value: "none"},     // TYPE missing
+		{value: nil},        // MEMORY USAGE missing
+	}}}
+
+	ch := make(chan prometheus.Metric, 10)
+	e.extractCheckKeyMetricsPipelined(ch, conn, []dbKeyPair{{db: "99", key: "jobs"}, {db: "99", key: "missing"}})
+
+	if len(ch) != 0 {
+		t.Errorf("got %d metrics for a db that can't be selected, want 0", len(ch))
+	}
+	if len(conn.replies) != 0 {
+		t.Errorf("%d replies left unread", len(conn.replies))
+	}
+}
