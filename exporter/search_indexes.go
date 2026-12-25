@@ -1,12 +1,33 @@
 package exporter
 
 import (
+	"math"
 	"regexp"
 
 	"github.com/gomodule/redigo/redis"
 	"github.com/prometheus/client_golang/prometheus"
 	log "github.com/sirupsen/logrus"
 )
+
+// ftFloat is a float reported by FT.INFO. The averages of an index without any
+// documents are the result of a division by zero, which some RediSearch versions
+// print as "-nan". strconv.ParseFloat() only accepts "nan" without a sign.
+type ftFloat float64
+
+// RedisScan implements redis.Scanner
+func (f *ftFloat) RedisScan(src interface{}) error {
+	if b, ok := src.([]byte); ok && string(b) == "-nan" {
+		*f = ftFloat(math.NaN())
+		return nil
+	}
+
+	var val float64
+	if _, err := redis.Scan([]interface{}{src}, &val); err != nil {
+		return err
+	}
+	*f = ftFloat(val)
+	return nil
+}
 
 // All fields of the searchIndexInfo struct must be exported
 // because of redis.ScanStruct (reflect) limitations
@@ -27,10 +48,10 @@ type searchIndexInfo struct {
 	TextOverheadSizeMb       float64 `redis:"text_overhead_sz_mb"`
 	TotalIndexMemorySizeMb   float64 `redis:"total_index_memory_sz_mb"`
 	GeoshapesSizeMb          float64 `redis:"geoshapes_sz_mb"`
-	RecordsPerDocAvg         float64 `redis:"records_per_doc_avg"`
-	BytesPerRecordAvg        float64 `redis:"bytes_per_record_avg"`
-	OffsetsPerTermAvg        float64 `redis:"offsets_per_term_avg"`
-	OffsetBitsPerRecordAvg   float64 `redis:"offset_bits_per_record_avg"`
+	RecordsPerDocAvg         ftFloat `redis:"records_per_doc_avg"`
+	BytesPerRecordAvg        ftFloat `redis:"bytes_per_record_avg"`
+	OffsetsPerTermAvg        ftFloat `redis:"offsets_per_term_avg"`
+	OffsetBitsPerRecordAvg   ftFloat `redis:"offset_bits_per_record_avg"`
 	Indexing                 int64   `redis:"indexing"`
 	PercentIndexed           float64 `redis:"percent_indexed"`
 	HashIndexingFailures     int64   `redis:"hash_indexing_failures"`
@@ -83,10 +104,10 @@ func (e *Exporter) extractSearchIndexesMetrics(ch chan<- prometheus.Metric, c re
 		e.registerConstMetricGauge(ch, "search_index_text_overhead_size_bytes", indexInfo.TextOverheadSizeMb*1048576, indexInfo.IndexName)
 		e.registerConstMetricGauge(ch, "search_index_total_index_memory_size_bytes", indexInfo.TotalIndexMemorySizeMb*1048576, indexInfo.IndexName)
 		e.registerConstMetricGauge(ch, "search_index_geoshapes_size_bytes", indexInfo.GeoshapesSizeMb*1048576, indexInfo.IndexName)
-		e.registerConstMetricGauge(ch, "search_index_avg_per_doc_records", indexInfo.RecordsPerDocAvg, indexInfo.IndexName)
-		e.registerConstMetricGauge(ch, "search_index_avg_per_record_bytes", indexInfo.BytesPerRecordAvg, indexInfo.IndexName)
-		e.registerConstMetricGauge(ch, "search_index_avg_per_term_offsets", indexInfo.OffsetsPerTermAvg, indexInfo.IndexName)
-		e.registerConstMetricGauge(ch, "search_index_avg_per_record_offset_bits", indexInfo.OffsetBitsPerRecordAvg, indexInfo.IndexName)
+		e.registerConstMetricGauge(ch, "search_index_avg_per_doc_records", float64(indexInfo.RecordsPerDocAvg), indexInfo.IndexName)
+		e.registerConstMetricGauge(ch, "search_index_avg_per_record_bytes", float64(indexInfo.BytesPerRecordAvg), indexInfo.IndexName)
+		e.registerConstMetricGauge(ch, "search_index_avg_per_term_offsets", float64(indexInfo.OffsetsPerTermAvg), indexInfo.IndexName)
+		e.registerConstMetricGauge(ch, "search_index_avg_per_record_offset_bits", float64(indexInfo.OffsetBitsPerRecordAvg), indexInfo.IndexName)
 		e.registerConstMetricGauge(ch, "search_index_indexing", float64(indexInfo.Indexing), indexInfo.IndexName)
 		e.registerConstMetricGauge(ch, "search_index_percent_indexed", indexInfo.PercentIndexed, indexInfo.IndexName)
 		e.registerConstMetricGauge(ch, "search_index_hash_indexing_failures", float64(indexInfo.HashIndexingFailures), indexInfo.IndexName)

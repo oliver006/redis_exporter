@@ -183,6 +183,10 @@ func (e *Exporter) extractCheckKeyMetricsPipelined(ch chan<- prometheus.Metric, 
 		// throwaway Receive() call for the response of the SELECT() call
 		if _, err := redis.String(c.Receive()); err != nil {
 			log.Errorf("Receive() err: %s", err)
+			// still read the TYPE and MEMORY USAGE replies so the next db gets its own replies
+			for range 2 * len(arrayOfKeys) {
+				_, _ = c.Receive()
+			}
 			continue
 		}
 
