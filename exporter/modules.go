@@ -7,8 +7,38 @@ import (
 
 	"github.com/gomodule/redigo/redis"
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	log "github.com/sirupsen/logrus"
 )
+
+// Prometheus also checks the names generated when exposing histograms and summaries.
+func reserveMetricFamily(names map[string]bool, name string, kind dto.MetricType) {
+	names[name] = true
+	switch kind {
+	case dto.MetricType_HISTOGRAM:
+		names[name+"_bucket"] = true
+		fallthrough
+	case dto.MetricType_SUMMARY:
+		names[name+"_count"] = true
+		names[name+"_sum"] = true
+	}
+}
+
+func registeredMetricNames(reg *prometheus.Registry) map[string]bool {
+	families, err := reg.Gather()
+	if err != nil {
+		log.Warnf("Could not gather all existing metric names: %s", err)
+	}
+	names := make(map[string]bool, len(families))
+	for _, family := range families {
+		reserveMetricFamily(names, family.GetName(), family.GetType())
+	}
+	return names
+}
+
+func validModuleMetricValue(v float64, kind prometheus.ValueType) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && (kind != prometheus.CounterValue || v >= 0)
+}
 
 func (e *Exporter) extractModulesMetrics(ch chan<- prometheus.Metric, c redis.Conn) {
 	info, err := redis.String(doRedisCmd(c, "INFO", "MODULES"))
@@ -19,14 +49,14 @@ func (e *Exporter) extractModulesMetrics(ch chan<- prometheus.Metric, c redis.Co
 
 	// Reserve existing names even when their source fields are absent this scrape.
 	reserved := map[string]bool{
-		"exporter_build_info":                    true,
-		"exporter_last_scrape_duration_seconds":  true,
-		"exporter_scrape_duration_seconds":       true,
-		"exporter_scrape_duration_seconds_count": true,
-		"exporter_scrape_duration_seconds_sum":   true,
-		"exporter_scrapes_total":                 true,
-		"target_scrape_request_errors_total":     true,
+		"exporter_build_info":                   true,
+		"exporter_last_scrape_duration_seconds": true,
+		"exporter_scrapes_total":                true,
+		"target_scrape_request_errors_total":    true,
 	}
+	reserveMetricFamily(reserved, "commands_latencies_usec", dto.MetricType_HISTOGRAM)
+	reserveMetricFamily(reserved, "latency_percentiles_usec", dto.MetricType_SUMMARY)
+	reserveMetricFamily(reserved, "exporter_scrape_duration_seconds", dto.MetricType_SUMMARY)
 	for _, name := range e.metricMapGauges {
 		reserved[name] = true
 	}
@@ -34,7 +64,8 @@ func (e *Exporter) extractModulesMetrics(ch chan<- prometheus.Metric, c redis.Co
 		reserved[name] = true
 	}
 	isReserved := func(name string) bool {
-		return reserved[name] || e.metricDescriptions[name] != nil
+		return reserved[name] || e.metricDescriptions[name] != nil ||
+			e.collectorMetricNames[prometheus.BuildFQName(e.options.Namespace, "", name)]
 	}
 	var labels, values []string
 	if e.options.AppendInstanceRoleLabel {
@@ -75,12 +106,15 @@ func (e *Exporter) extractModulesMetrics(ch chan<- prometheus.Metric, c redis.Co
 
 		// Existing mappings win and retain their names, types, and parsing.
 		if e.metricMapGauges[field] != "" || e.metricMapCounters[field] != "" {
-			e.parseAndRegisterConstMetric(ch, field, value)
+			name, v, kind, err := e.parseConstMetric(field, value)
+			if err == nil && validModuleMetricValue(v, kind) {
+				e.registerConstMetric(ch, name, v, kind)
+			}
 			continue
 		}
 
 		v, err := strconv.ParseFloat(value, 64)
-		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		if err != nil {
 			continue
 		}
 
@@ -97,15 +131,7 @@ func (e *Exporter) extractModulesMetrics(ch chan<- prometheus.Metric, c redis.Co
 				break
 			}
 		}
-		if kind == prometheus.CounterValue && v < 0 {
-			continue
-		}
-
-		// With no prefix, these families belong to the standard collectors.
-		if e.options.Namespace == "" && (strings.HasPrefix(name, "go_") || strings.HasPrefix(name, "process_")) {
-			continue
-		}
-		if isReserved(name) {
+		if !validModuleMetricValue(v, kind) || isReserved(name) {
 			continue
 		}
 

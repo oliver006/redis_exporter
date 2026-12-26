@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 	dto "github.com/prometheus/client_model/go"
 )
 
@@ -176,6 +177,11 @@ func TestUnmappedModuleMetrics(t *testing.T) {
 	info := "# Modules\r\n" +
 		"search_vector_registry_entry_count:99\r\n" + // Reserved legacy alias, before its real source.
 		"search_vector_registry_entry_cnt:4\r\n" +
+		"search_successful_requests_count:-1\r\n" +
+		"search_failure_requests_count:NaN\r\n" +
+		"search_number_of_indexes:+Inf\r\n" +
+		"search_vector_registry_sharing_active:true\r\n" +
+		"search_global_idle:-2\r\n" +
 		"search_vector_requests_count:0\r\n" +
 		"custom-events_cnt:5\r\n" +
 		"custom_events_total:9\r\n" + // Collides after sanitizing and normalizing.
@@ -195,11 +201,13 @@ func TestUnmappedModuleMetrics(t *testing.T) {
 			kind dto.MetricType
 			val  float64
 		}{
-			"test_search_vector_registry_entry_count": {dto.MetricType_GAUGE, 4},
-			"test_search_vector_requests_total":       {dto.MetricType_COUNTER, 0},
-			"test_custom_events_total":                {dto.MetricType_COUNTER, 5},
-			"test_custom_temperature":                 {dto.MetricType_GAUGE, -1.25},
-			"test_custom_already_total":               {dto.MetricType_COUNTER, 6},
+			"test_search_vector_registry_entry_count":    {dto.MetricType_GAUGE, 4},
+			"test_search_vector_registry_sharing_active": {dto.MetricType_GAUGE, 1},
+			"test_search_global_idle":                    {dto.MetricType_GAUGE, -2},
+			"test_search_vector_requests_total":          {dto.MetricType_COUNTER, 0},
+			"test_custom_events_total":                   {dto.MetricType_COUNTER, 5},
+			"test_custom_temperature":                    {dto.MetricType_GAUGE, -1.25},
+			"test_custom_already_total":                  {dto.MetricType_COUNTER, 6},
 		}
 		ch := make(chan prometheus.Metric, strings.Count(info, "\n"))
 		conn := &queuedRedisConn{replies: []redisReply{{value: []byte(info)}}}
@@ -234,5 +242,89 @@ func TestUnmappedModuleMetrics(t *testing.T) {
 		if len(want) != 0 {
 			t.Errorf("scrape %d: missing metrics %v", scrape, want)
 		}
+	}
+}
+
+// Gather the module metrics alongside the other collectors to exercise
+// Prometheus' checks for conflicting names, help strings and types.
+type moduleTestCollector struct {
+	e    *Exporter
+	info string
+}
+
+func (moduleTestCollector) Describe(chan<- *prometheus.Desc) {}
+
+func (c moduleTestCollector) Collect(ch chan<- prometheus.Metric) {
+	c.e.registerConstHistogram(ch, "commands_latencies_usec", 1, 10, map[float64]uint64{10: 1}, "get")
+	c.e.registerConstSummary(ch, "latency_percentiles_usec", 1, 10, map[float64]float64{0.5: 10}, "get")
+	conn := &queuedRedisConn{replies: []redisReply{{value: []byte(c.info)}}}
+	c.e.extractModulesMetrics(ch, conn)
+}
+
+func TestModuleMetricCollisions(t *testing.T) {
+	for _, tt := range []struct {
+		name, namespace string
+		collector       prometheus.Collector
+		info            string
+		want            []string
+	}{
+		{
+			name:      "latency series",
+			namespace: "redis",
+			info: "commands_latencies_usec_bucket:1\n" +
+				"commands_latencies_usec_sum:2\n" +
+				"latency_percentiles_usec_sum:3\n" +
+				"exporter_scrape_duration_seconds_sum:4\n" +
+				"custom_jobs:5\n",
+			want: []string{"redis_custom_jobs"},
+		},
+		{
+			name: "redis only",
+			info: "process_job_count:42\ngo_requests_cnt:10\ngo_memstats_alloc_bytes:5\n",
+			want: []string{"process_job_total", "go_requests_total", "go_memstats_alloc_bytes"},
+		},
+		{
+			name:      "process collector",
+			collector: collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
+			info:      "process_cpu_seconds_count:4\nprocess_job_count:42\ngo_requests_cnt:10\n",
+			want:      []string{"process_job_total", "go_requests_total"},
+		},
+		{
+			name:      "go namespace",
+			namespace: "go",
+			collector: collectors.NewGoCollector(),
+			info:      "memstats_alloc_bytes:1\ngc_duration_seconds_sum:2\nrequests_cnt:10\n",
+			want:      []string{"go_requests_total"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			reg := prometheus.NewRegistry()
+			if tt.collector != nil {
+				reg.MustRegister(tt.collector)
+			}
+			e, err := NewRedisExporter("", Options{
+				Namespace:          tt.namespace,
+				Registry:           reg,
+				InclModulesMetrics: true,
+				RedisMetricsOnly:   tt.collector == nil,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reg.MustRegister(moduleTestCollector{e, tt.info})
+			families, err := reg.Gather()
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := make(map[string]bool)
+			for _, family := range families {
+				found[family.GetName()] = true
+			}
+			for _, name := range tt.want {
+				if !found[name] {
+					t.Errorf("missing module metric %s", name)
+				}
+			}
+		})
 	}
 }
