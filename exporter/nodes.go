@@ -1,6 +1,7 @@
 package exporter
 
 import (
+	"net"
 	"regexp"
 	"strings"
 
@@ -49,8 +50,9 @@ func parseClusterNodeString(node string, resolveHostname bool) (string, bool) {
 	}
 
 	// address[1] = ip, address[2] = port, address[4] = hostname (may be empty)
+	host := address[1]
 	if resolveHostname && len(address) >= 5 && address[4] != "" {
-		return address[4] + ":" + address[2], true
+		host = address[4]
 	}
-	return address[1] + ":" + address[2], true
+	return net.JoinHostPort(host, address[2]), true
 }
