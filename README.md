@@ -267,12 +267,13 @@ P.S. Consider using `-append-instance-role-label` option to easily distinguish m
 | include-metrics-for-empty-databases | REDIS_EXPORTER_INCL_METRICS_FOR_EMPTY_DATABASES  | Whether to emit db metrics (like db_keys) for empty databases.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | append-instance-role-label          | REDIS_EXPORTER_APPEND_INSTANCE_ROLE_LABEL        | Whether to append 'instance_role' label to redis metrics. It allows easy creation of dashboards/alerts with a selector for instance role (master/replica). NOTE: This increases the cardinality of Redis metrics.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
-With `--include-modules-metrics`, numeric fields from `INFO MODULES` are exported
-without per-module configuration. Existing mappings keep their names and types.
-Unmapped fields use sanitized names and are gauges unless they end in `_total`,
-`_count`, or `_cnt`, in which case they are counters named with `_total`.
-Non-finite values, negative counters, structured values, and name collisions are
-skipped.
+With `--include-modules-metrics`, existing `INFO MODULES` mappings keep their names
+and types. Other numeric fields get a sanitized name with `module_` after the
+namespace. Fields ending in `_total`, `_count`, or `_cnt` become counters ending
+in `_total`. For example, `search_vector_requests_count` becomes
+`redis_module_search_vector_requests_total` with the default namespace.
+Other unmapped fields are gauges. The exporter skips non-finite values, negative
+counters, structured values, and duplicate metric names.
 
 Redis instance addresses can be tcp addresses: `redis://localhost:6379`, `redis.example.com:6379` or e.g. unix sockets: `unix:///tmp/redis.sock`.\
 SSL is supported by using the `rediss://` schema, for example: `rediss://azure-ssl-enabled-host.redis.cache.windows.net:6380` (note that the port is required when connecting to a non-standard 6379 port, e.g. with Azure Redis instances).\

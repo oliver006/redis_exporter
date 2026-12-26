@@ -7,33 +7,18 @@ import (
 
 	"github.com/gomodule/redigo/redis"
 	"github.com/prometheus/client_golang/prometheus"
-	dto "github.com/prometheus/client_model/go"
 	log "github.com/sirupsen/logrus"
 )
 
-// Prometheus also checks the names generated when exposing histograms and summaries.
-func reserveMetricFamily(names map[string]bool, name string, kind dto.MetricType) {
-	names[name] = true
-	switch kind {
-	case dto.MetricType_HISTOGRAM:
-		names[name+"_bucket"] = true
-		fallthrough
-	case dto.MetricType_SUMMARY:
-		names[name+"_count"] = true
-		names[name+"_sum"] = true
+// INFO MODULES has no types. Infer them only for fields without an explicit mapping.
+func inferredModuleMetric(field string) (string, prometheus.ValueType) {
+	name := sanitizeMetricName(field)
+	for _, suffix := range []string{"_total", "_count", "_cnt"} {
+		if stem, ok := strings.CutSuffix(name, suffix); ok {
+			return "module_" + stem + "_total", prometheus.CounterValue
+		}
 	}
-}
-
-func registeredMetricNames(reg *prometheus.Registry) map[string]bool {
-	families, err := reg.Gather()
-	if err != nil {
-		log.Warnf("Could not gather all existing metric names: %s", err)
-	}
-	names := make(map[string]bool, len(families))
-	for _, family := range families {
-		reserveMetricFamily(names, family.GetName(), family.GetType())
-	}
-	return names
+	return "module_" + name, prometheus.GaugeValue
 }
 
 func validModuleMetricValue(v float64, kind prometheus.ValueType) bool {
@@ -47,26 +32,7 @@ func (e *Exporter) extractModulesMetrics(ch chan<- prometheus.Metric, c redis.Co
 		return
 	}
 
-	// Reserve existing names even when their source fields are absent this scrape.
-	reserved := map[string]bool{
-		"exporter_build_info":                   true,
-		"exporter_last_scrape_duration_seconds": true,
-		"exporter_scrapes_total":                true,
-		"target_scrape_request_errors_total":    true,
-	}
-	reserveMetricFamily(reserved, "commands_latencies_usec", dto.MetricType_HISTOGRAM)
-	reserveMetricFamily(reserved, "latency_percentiles_usec", dto.MetricType_SUMMARY)
-	reserveMetricFamily(reserved, "exporter_scrape_duration_seconds", dto.MetricType_SUMMARY)
-	for _, name := range e.metricMapGauges {
-		reserved[name] = true
-	}
-	for _, name := range e.metricMapCounters {
-		reserved[name] = true
-	}
-	isReserved := func(name string) bool {
-		return reserved[name] || e.metricDescriptions[name] != nil ||
-			e.collectorMetricNames[prometheus.BuildFQName(e.options.Namespace, "", name)]
-	}
+	seen := make(map[string]bool)
 	var labels, values []string
 	if e.options.AppendInstanceRoleLabel {
 		labels, values = []string{"instance_role"}, []string{e.instanceRole}
@@ -107,7 +73,8 @@ func (e *Exporter) extractModulesMetrics(ch chan<- prometheus.Metric, c redis.Co
 		// Existing mappings win and retain their names, types, and parsing.
 		if e.metricMapGauges[field] != "" || e.metricMapCounters[field] != "" {
 			name, v, kind, err := e.parseConstMetric(field, value)
-			if err == nil && validModuleMetricValue(v, kind) {
+			if err == nil && validModuleMetricValue(v, kind) && !seen[name] {
+				seen[name] = true
 				e.registerConstMetric(ch, name, v, kind)
 			}
 			continue
@@ -118,20 +85,12 @@ func (e *Exporter) extractModulesMetrics(ch chan<- prometheus.Metric, c redis.Co
 			continue
 		}
 
-		name := sanitizeMetricName(field)
-		if isReserved(name) {
+		name, kind := inferredModuleMetric(field)
+		if !validModuleMetricValue(v, kind) || seen[name] {
 			continue
 		}
-		kind := prometheus.GaugeValue
-		// INFO does not provide metric types. Apply the convention only to unmapped fields.
-		for _, suffix := range []string{"_total", "_count", "_cnt"} {
-			if stem, ok := strings.CutSuffix(name, suffix); ok {
-				name = stem + "_total"
-				kind = prometheus.CounterValue
-				break
-			}
-		}
-		if !validModuleMetricValue(v, kind) || isReserved(name) {
+		// Built-in module_info and module_fork_* metrics already use this prefix.
+		if e.metricDescriptions[name] != nil || e.includeMetric(name) {
 			continue
 		}
 
@@ -142,7 +101,7 @@ func (e *Exporter) extractModulesMetrics(ch chan<- prometheus.Metric, c redis.Co
 			log.Debugf("extractModulesMetrics: %s", err)
 			continue
 		}
-		reserved[name] = true
+		seen[name] = true
 		ch <- metric
 	}
 }

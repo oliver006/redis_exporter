@@ -43,9 +43,8 @@ type Exporter struct {
 
 	options Options
 
-	metricMapCounters    map[string]string
-	metricMapGauges      map[string]string
-	collectorMetricNames map[string]bool
+	metricMapCounters map[string]string
+	metricMapGauges   map[string]string
 
 	mux *http.ServeMux
 
@@ -737,11 +736,6 @@ func NewRedisExporter(uri string, opts Options) (*Exporter, error) {
 	e.mux = http.NewServeMux()
 
 	if e.options.Registry != nil {
-		if opts.InclModulesMetrics {
-			// Snapshot the other collectors before registering this exporter.
-			// Gathering during Collect would recursively scrape Redis.
-			e.collectorMetricNames = registeredMetricNames(e.options.Registry)
-		}
 		e.options.Registry.MustRegister(e)
 		e.mux.Handle(e.options.MetricsPath, promhttp.HandlerFor(
 			e.options.Registry, promhttp.HandlerOpts{ErrorHandling: promhttp.ContinueOnError},
