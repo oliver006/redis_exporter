@@ -159,13 +159,21 @@ func TestConnectToClusterUsingPasswordInURL(t *testing.T) {
 		t.Skipf("TEST_VALKEY_CLUSTER_PASSWORD_URI is not set")
 	}
 
-	// the wrong --redis.password and --redis.user check that the URL takes precedence
+	// password file key for the "bob@" case
+	bobURI := strings.Replace(clusterUri, "://", "://bob@", 1)
+
+	// the wrong --redis.password and --redis.user check that an explicit URL password takes
+	// precedence, the other cases that the configured password is kept without one
 	for _, tst := range []struct {
 		userInfo string
 		opts     Options
 	}{
 		{userInfo: ":redis-password@", opts: Options{Password: "wrong-password"}},
 		{userInfo: "default:redis-password@", opts: Options{User: "wrong-user"}},
+		{userInfo: "bob@", opts: Options{Password: "redis-password"}},
+		{userInfo: "bob@", opts: Options{PasswordMap: map[string]string{bobURI: "redis-password"}}},
+		{userInfo: "default:@", opts: Options{Password: "redis-password"}},
+		{userInfo: ":@", opts: Options{Password: "redis-password"}},
 		{userInfo: "redis-password@"},
 	} {
 		t.Run(tst.userInfo, func(t *testing.T) {
