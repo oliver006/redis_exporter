@@ -93,6 +93,23 @@ func TestSlowLog(t *testing.T) {
 	}
 }
 
+func TestSlowLogMalformedEntry(t *testing.T) {
+	e := getTestExporterWithAddr("redis://localhost:6379")
+	c := &queuedRedisConn{replies: []redisReply{
+		{value: int64(1)},
+		{value: []any{[]byte("not an array")}},
+	}}
+	ch := make(chan prometheus.Metric, 3)
+	e.extractSlowLogMetrics(ch, c)
+
+	if len(ch) != 1 {
+		t.Fatalf("expected only slowlog_length, got %d metrics", len(ch))
+	}
+	if desc := (<-ch).Desc().String(); !strings.Contains(desc, "slowlog_length") {
+		t.Errorf("expected slowlog_length, got %s", desc)
+	}
+}
+
 func TestExcludeSlowlogAndCommandlogMetrics(t *testing.T) {
 	addr := os.Getenv("TEST_VALKEY9_URI")
 	if addr == "" {

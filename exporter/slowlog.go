@@ -19,14 +19,19 @@ func (e *Exporter) extractSlowLogMetrics(ch chan<- prometheus.Metric, c redis.Co
 	var lastSlowExecutionDurationSeconds float64
 
 	if len(values) > 0 {
-		if values, err = redis.Values(values[0], err); err == nil && len(values) > 0 {
-			if id, ok := values[0].(int64); ok {
+		entry, err := redis.Values(values[0], nil)
+		if err != nil {
+			// A parse error doesn't mean the slow log is empty.
+			return
+		}
+		if len(entry) > 0 {
+			if id, ok := entry[0].(int64); ok {
 				slowlogLastID = id
 			}
-			if len(values) > 2 {
-				if dur, ok := values[2].(int64); ok {
-					lastSlowExecutionDurationSeconds = float64(dur) / 1e6
-				}
+		}
+		if len(entry) > 2 {
+			if dur, ok := entry[2].(int64); ok {
+				lastSlowExecutionDurationSeconds = float64(dur) / 1e6
 			}
 		}
 	}
