@@ -8,7 +8,7 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-var reNodeAddress = regexp.MustCompile(`^(?P<ip>.+):(?P<port>\d+)@(?P<cport>\d+)(?:,(?P<hostname>.+))?`)
+var reNodeAddress = regexp.MustCompile(`^(?P<ip>.+):(?P<port>\d+)@(?P<cport>\d+)(?:,(?P<hostname>[^,]*)(?:,.*)?)?$`)
 
 func (e *Exporter) getClusterNodes(c redis.Conn) ([]string, error) {
 	output, err := redis.String(doRedisCmd(c, "CLUSTER", "NODES"))
@@ -30,7 +30,7 @@ func (e *Exporter) getClusterNodes(c redis.Conn) ([]string, error) {
 }
 
 /*
-<id> <ip:port@cport[,hostname]> <flags> <master> <ping-sent> <pong-recv> <config-epoch> <link-state> <slot> <slot> ... <slot>
+<id> <ip:port@cport[,hostname[,auxiliary_field=value]*]> <flags> <master> <ping-sent> <pong-recv> <config-epoch> <link-state> <slot> <slot> ... <slot>
 eaf69c70d876558a948ba62af0884a37d42c9627 127.0.0.1:7002@17002 master - 0 1742836359057 3 connected 10923-16383
 */
 func parseClusterNodeString(node string, resolveHostname bool) (string, bool) {
