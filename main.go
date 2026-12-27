@@ -348,8 +348,10 @@ func main() {
 	log.Infof("Providing metrics at %s%s", *listenAddress, *metricPath)
 	log.Debugf("Configured redis addr: %#v", *redisAddr)
 	server := &http.Server{
-		Addr:    *listenAddress,
-		Handler: exp,
+		Addr:              *listenAddress,
+		Handler:           exp,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	go func() {
 		if *tlsServerCertFile != "" && *tlsServerKeyFile != "" {
