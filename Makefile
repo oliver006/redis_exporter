@@ -109,3 +109,8 @@ build-all-binaries:
 	gox -os="linux freebsd netbsd"                        -arch="arm"       -verbose -rebuild -ldflags $(GO_LDFLAGS) -output ".build/redis_exporter-${GITHUB_REF_NAME}.{{.OS}}-{{.Arch}}/{{.Dir}}" && \
 	gox -os="linux" -arch="arm64 mips64 mips64le ppc64 ppc64le s390x"       -verbose -rebuild -ldflags $(GO_LDFLAGS) -output ".build/redis_exporter-${GITHUB_REF_NAME}.{{.OS}}-{{.Arch}}/{{.Dir}}" && \
 	echo "done"
+
+# Linux with local Docker host networking, IPv6 loopback and Python 3.
+.PHONY: test-ipv6
+test-ipv6:
+	python3 integration/ipv6.py
