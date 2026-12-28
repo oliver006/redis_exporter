@@ -1,6 +1,7 @@
 """Run make test-ipv6 on Linux with a local Docker daemon and IPv6 loopback."""
 
 import json
+import re
 import signal
 import socket
 import subprocess
@@ -94,8 +95,19 @@ def start_cluster(stack):
         if reply != "OK":
             raise RuntimeError(f"SET {key} on {port}: {reply}")
 
+    def moved_count():
+        total = 0
+        for port in PORTS:
+            stats = cli(port, "info", "errorstats")
+            match = re.search(r"^errorstat_MOVED:count=(\d+)", stats, re.MULTILINE)
+            if match:
+                total += int(match[1])
+        return total
 
-def check_exporter(binary, port):
+    return moved_count
+
+
+def check_exporter(binary, port, moved_count):
     def get(path):
         conn = HTTPConnection("::1", port, timeout=10)
         try:
@@ -132,12 +144,17 @@ def check_exporter(binary, port):
                 labels = f'{{db="db0",key="{key}"}}'
                 expected.add(f"redis_key_value{labels} {value}")
                 expected.add(f"redis_key_size{labels} {len(str(value))}")
+            before = moved_count()
             for target in targets:
                 query = urlencode({"target": target, "check-single-keys": ",".join(KEYS)})
                 missing = expected.difference(get("/scrape?" + query).splitlines())
                 if missing:
                     raise RuntimeError(f"{target} missing metrics: {sorted(missing)}")
                 print(f"{target} returned all key values and sizes")
+            redirects = moved_count() - before
+            if redirects <= 0:
+                raise RuntimeError("No MOVED redirects during exporter scrapes")
+            print(f"Redis reported {redirects} MOVED redirects during scrapes")
         finally:
             exporter.terminate()
 
@@ -149,8 +166,8 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
         binary = tmp + "/redis_exporter"
         subprocess.run(["go", "build", "-o", binary, "."], check=True)
-        start_cluster(stack)
+        count_redirects = start_cluster(stack)
         with socket.socket(socket.AF_INET6) as listener:
             listener.bind(("::1", 0))
             port = listener.getsockname()[1]
-        check_exporter(binary, port)
+        check_exporter(binary, port, count_redirects)
