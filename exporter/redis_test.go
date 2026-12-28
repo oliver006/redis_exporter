@@ -152,3 +152,37 @@ func TestConnectToClusterUsingPasswordFile(t *testing.T) {
 		})
 	}
 }
+
+func TestConnectToClusterUsingPasswordInURL(t *testing.T) {
+	clusterUri := os.Getenv("TEST_VALKEY_CLUSTER_PASSWORD_URI")
+	if clusterUri == "" {
+		t.Skipf("TEST_VALKEY_CLUSTER_PASSWORD_URI is not set")
+	}
+
+	// password file key for the "bob@" case
+	bobURI := strings.Replace(clusterUri, "://", "://bob@", 1)
+
+	// the wrong --redis.password and --redis.user check that an explicit URL password takes
+	// precedence, the other cases that the configured password is kept without one
+	for _, tst := range []struct {
+		userInfo string
+		opts     Options
+	}{
+		{userInfo: ":redis-password@", opts: Options{Password: "wrong-password"}},
+		{userInfo: "default:redis-password@", opts: Options{User: "wrong-user"}},
+		{userInfo: "bob@", opts: Options{Password: "redis-password"}},
+		{userInfo: "bob@", opts: Options{PasswordMap: map[string]string{bobURI: "redis-password"}}},
+		{userInfo: "default:@", opts: Options{Password: "redis-password"}},
+		{userInfo: ":@", opts: Options{Password: "redis-password"}},
+		{userInfo: "redis-password@"},
+	} {
+		t.Run(tst.userInfo, func(t *testing.T) {
+			e, _ := NewRedisExporter(strings.Replace(clusterUri, "://", "://"+tst.userInfo, 1), tst.opts)
+			c, err := e.connectToRedisCluster()
+			if err != nil {
+				t.Fatalf("connectToRedisCluster() err: %s", err)
+			}
+			c.Close()
+		})
+	}
+}
