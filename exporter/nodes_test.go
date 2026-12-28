@@ -67,6 +67,7 @@ func TestParseClusterNodeString(t *testing.T) {
 		{line: "824fe116063bc5fcf9f4ffd895bc17aee7731ac3 127.0.0.1:30006@31006,hostname6 slave 292f8b365bb7edb5e285caf0b7e6ddc7265d2f4f 0 1426238317741 6 connected", node: "127.0.0.1:30006", ok: true},
 		{line: "e7d1eecce10fd6bb5eb35b9f99a514335d9ba9ca 127.0.0.1:30001@31001,hostname1 myself,master - 0 0 1 connected 0-5460", node: "127.0.0.1:30001", ok: true},
 		{line: "e7d1eecce10fd6bb5eb35b9f99a514335d9ba9ca 127.0.0.1:30001@31001 myself,master - 0 0 1 connected 0-5460", node: "127.0.0.1:30001", ok: true},
+		{line: "07c37dfeb235213a872192d90877d0cd55635b91 2001:db8::1:7001@17001 master - 0 0 1 connected 0-5460", node: "[2001:db8::1]:7001", ok: true},
 
 		{line: "07c37dfeb235213a872192d90877d0cd55635b91", ok: false},
 		{line: "07c37dfeb235213a872192d90877d0cd55635b91 127.0.0.1:30004,hostname4 slave", ok: false},
@@ -80,6 +81,7 @@ func TestParseClusterNodeString(t *testing.T) {
 		{line: "824fe116063bc5fcf9f4ffd895bc17aee7731ac3 127.0.0.1:30006@31006,hostname6 slave 292f8b365bb7edb5e285caf0b7e6ddc7265d2f4f 0 1426238317741 6 connected", resolveHostname: true, node: "hostname6:30006", ok: true},
 		{line: "e7d1eecce10fd6bb5eb35b9f99a514335d9ba9ca 127.0.0.1:30001@31001,hostname1 myself,master - 0 0 1 connected 0-5460", resolveHostname: true, node: "hostname1:30001", ok: true},
 		{line: "e7d1eecce10fd6bb5eb35b9f99a514335d9ba9ca 127.0.0.1:30001@31001 myself,master - 0 0 1 connected 0-5460", resolveHostname: true, node: "127.0.0.1:30001", ok: true},
+		{line: "07c37dfeb235213a872192d90877d0cd55635b91 2001:db8::1:7001@17001 master - 0 0 1 connected 0-5460", resolveHostname: true, node: "[2001:db8::1]:7001", ok: true},
 
 		{line: "07c37dfeb235213a872192d90877d0cd55635b91", resolveHostname: true, ok: false},
 		{line: "07c37dfeb235213a872192d90877d0cd55635b91 127.0.0.1:30004,hostname4 slave", resolveHostname: true, ok: false},
