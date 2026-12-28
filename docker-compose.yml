@@ -138,11 +138,11 @@ services:
     image: oliver006/redis-cluster:8.8.0
     environment:
       - IP=127.0.0.1
-      - INITIAL_PORT=47000
+      - INITIAL_PORT=18000
       - LANG=C.UTF-8
       - LC_ALL=C.UTF-8
     ports:
-      - 47000-47005:47000-47005
+      - 18000-18005:18000-18005
 
   valkey9-cluster-databases:
     image: oliver006/valkey-cluster:9.1.1-r1
