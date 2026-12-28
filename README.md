@@ -387,6 +387,12 @@ If a key is in string format and matches with `--check-keys` (or related) then i
 If you require custom metric collection, you can provide comma separated list of path(s) to [Redis Lua script(s)](https://valkey.io/commands/eval) using the `-script` flag. If you pass only one script, you can omit comma. An example can be found [in the contrib folder](./contrib/sample_collect_script.lua).
 
 
+### Slow log metrics
+
+An empty slow log reports zero for `redis_slowlog_last_id` and `redis_last_slow_execution_duration_seconds`.
+If the exporter cannot decode the first entry from `SLOWLOG GET 1` as an array, it omits both gauges for that scrape.
+The `redis_slowlog_length` gauge still reports the result of a successful `SLOWLOG LEN`.
+
 ### The redis_idle_clients metric
 
 Set `--export-client-idle-threshold=300` (or `REDIS_EXPORTER_EXPORT_CLIENT_IDLE_THRESHOLD=300`) to export a single `redis_idle_clients` gauge counting clients whose `CLIENT LIST` idle time is strictly greater than 300 seconds. Blocked, pub/sub (including sharded pub/sub), replication, and MONITOR clients are excluded. The default of `0` disables this metric; negative thresholds are rejected.
