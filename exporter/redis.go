@@ -3,7 +3,6 @@ package exporter
 import (
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -165,18 +164,6 @@ func (e *Exporter) connectToRedisClusterDatabase(db int) (redis.Conn, error) {
 	cluster := redisc.Cluster{
 		StartupNodes: []string{uri},
 		DialOptions:  options,
-		// redisc v1.4.0 passes unbracketed IPv6 endpoints from CLUSTER SLOTS
-		// and MOVED/ASK. Normalize before redis.Dial, including TLS host parsing.
-		// Remove this hook once we pick up mna/redisc#53 and #54.
-		CreatePool: func(addr string, opts ...redis.DialOption) (*redis.Pool, error) {
-			if i := strings.LastIndexByte(addr, ':'); i > 0 && net.ParseIP(addr[:i]) != nil {
-				addr = net.JoinHostPort(addr[:i], addr[i+1:])
-			}
-			// MaxIdle defaults to zero, so Close still closes the socket.
-			return &redis.Pool{Dial: func() (redis.Conn, error) {
-				return redis.Dial("tcp", addr, opts...)
-			}}, nil
-		},
 	}
 	log.Debugf("Running refresh on cluster object")
 	if err := cluster.Refresh(); err != nil {
@@ -185,8 +172,13 @@ func (e *Exporter) connectToRedisClusterDatabase(db int) (redis.Conn, error) {
 	}
 
 	log.Debugf("Creating redis connection object")
-	// Dial bypasses CreatePool, including on redirects.
-	c, err := redisc.RetryConn(cluster.Get(), 10, 100*time.Millisecond)
+	conn, err := cluster.Dial()
+	if err != nil {
+		log.Errorf("Dial failed: %v", err)
+		return nil, fmt.Errorf("dial failed: %w", err)
+	}
+
+	c, err := redisc.RetryConn(conn, 10, 100*time.Millisecond)
 	if err != nil {
 		log.Errorf("RetryConn failed: %v", err)
 		return nil, fmt.Errorf("retryConn failed: %w", err)
