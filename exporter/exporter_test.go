@@ -16,8 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mna/redisc"
-
 	"github.com/gomodule/redigo/redis"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
@@ -241,33 +239,17 @@ func setupTestKeys(t *testing.T, uri string) {
 }
 
 func getClusterConn(t *testing.T, uri string) redis.Conn {
-	log.Debugf("Creating cluster object")
-	cluster := redisc.Cluster{
-		StartupNodes: []string{
-			strings.Replace(uri, "redis://", "", 1),
-		},
-		DialOptions: []redis.DialOption{},
-	}
-
-	if err := cluster.Refresh(); err != nil {
-		t.Fatalf("Refresh failed: %v", err)
-	}
-
-	conn, err := cluster.Dial()
+	t.Helper()
+	c, err := connectionTestExporter(t, uri).connectToRedisCluster()
 	if err != nil {
-		t.Fatalf("Dial() failed: %v", err)
+		t.Fatal(err)
 	}
-
-	c, err := redisc.RetryConn(conn, 10, 100*time.Millisecond)
-	if err != nil {
-		t.Fatalf("RetryConn() failed: %v", err)
-	}
-
 	return c
 }
 
 func setupTestKeysCluster(t *testing.T, uri string) {
 	c := getClusterConn(t, uri)
+	defer c.Close()
 
 	// cluster only supports db==0
 	if err := setupKeys(t, c, "0"); err != nil {
