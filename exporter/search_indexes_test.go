@@ -1,6 +1,7 @@
 package exporter
 
 import (
+	"maps"
 	"math"
 	"os"
 	"strings"
@@ -206,5 +207,43 @@ func TestExtractSearchIndexesMetricsNaNAverages(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestExtractSearchIndexesMetricsSkipsFailingIndex(t *testing.T) {
+	/*
+		FT._LIST of valkey-search returns all indexes, but FT.INFO fails for those
+		with key prefixes that the user isn't allowed to read.
+	*/
+	e, err := NewRedisExporter("", Options{Namespace: "test", InclSearchIndexesMetrics: true})
+	if err != nil {
+		t.Fatalf("NewRedisExporter() err: %s", err)
+	}
+
+	conn := &queuedRedisConn{replies: []redisReply{
+		{value: []any{[]byte("idx_1"), []byte("idx_denied"), []byte("idx_2")}}, // FT._LIST
+		{value: []any{[]byte("index_name"), []byte("idx_1"), []byte("num_docs"), []byte("1")}},
+		{err: redis.Error("NOPERM The user does not have permission to access the key prefix")},
+		{value: []any{[]byte("index_name"), []byte("idx_2"), []byte("num_docs"), []byte("2")}},
+	}}
+
+	ch := make(chan prometheus.Metric, 100)
+	e.extractSearchIndexesMetrics(ch, conn)
+	close(ch)
+
+	got := map[string]float64{}
+	for m := range ch {
+		if !strings.Contains(m.Desc().String(), "\"test_search_index_num_docs\"") {
+			continue
+		}
+		d := &dto.Metric{}
+		if err := m.Write(d); err != nil {
+			t.Fatalf("metric.Write() err: %s", err)
+		}
+		got[d.GetLabel()[0].GetValue()] = d.GetGauge().GetValue()
+	}
+
+	if want := map[string]float64{"idx_1": 1, "idx_2": 2}; !maps.Equal(got, want) {
+		t.Errorf("search_index_num_docs = %v, want %v", got, want)
 	}
 }
