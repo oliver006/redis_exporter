@@ -8,7 +8,7 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-var reNodeAddress = regexp.MustCompile(`^(?P<ip>.+):(?P<port>\d+)@(?P<cport>\d+)(?:,(?P<hostname>[^,]*)(?:,.*)?)?$`)
+var reNodeAddress = regexp.MustCompile(`^(?P<ip>[^,]+):(?P<port>\d+)@(?P<cport>\d+)(?:,(?P<hostname>[^,]*)(?:,.*)?)?$`)
 
 func (e *Exporter) getClusterNodes(c redis.Conn) ([]string, error) {
 	output, err := redis.String(doRedisCmd(c, "CLUSTER", "NODES"))
