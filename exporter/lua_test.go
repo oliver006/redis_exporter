@@ -12,48 +12,37 @@ func TestLuaScript(t *testing.T) {
 		Name              string
 		Script            string
 		LuaScriptReadOnly bool
-		ExpectedKeys      int
-		ExpectedError     bool
 		Wants             []string
 	}{
 		{
-			Name:         "ok1",
-			Script:       `return {"a", "11", "b", "12", "c", "13"}`,
-			ExpectedKeys: 4,
-			Wants:        []string{`test_exporter_last_scrape_error{err=""} 0`, `test_script_values{filename="test.lua",key="a"} 11`, `test_script_values{filename="test.lua",key="b"} 12`, `test_script_values{filename="test.lua",key="c"} 13`, `test_script_result{filename="test.lua"} 1`},
+			Name:   "ok1",
+			Script: `return {"a", "11", "b", "12", "c", "13"}`,
+			Wants:  []string{`test_exporter_last_scrape_error{err=""} 0`, `test_script_values{filename="test.lua",key="a"} 11`, `test_script_values{filename="test.lua",key="b"} 12`, `test_script_values{filename="test.lua",key="c"} 13`, `test_script_result{filename="test.lua"} 1`},
 		},
 		{
-			Name:         "ok2",
-			Script:       `return {"key1", "6389"}`,
-			ExpectedKeys: 4,
-			Wants:        []string{`test_exporter_last_scrape_error{err=""} 0`, `test_script_values{filename="test.lua",key="key1"} 6389`, `test_script_result{filename="test.lua"} 1`},
+			Name:   "ok2",
+			Script: `return {"key1", "6389"}`,
+			Wants:  []string{`test_exporter_last_scrape_error{err=""} 0`, `test_script_values{filename="test.lua",key="key1"} 6389`, `test_script_result{filename="test.lua"} 1`},
 		},
 		{
-			Name:         "ok3",
-			Script:       `return {} `,
-			ExpectedKeys: 1,
-			Wants:        []string{`test_script_result{filename="test.lua"} 2`},
+			Name:   "ok3",
+			Script: `return {} `,
+			Wants:  []string{`test_script_result{filename="test.lua"} 2`},
 		},
 		{
-			Name:          "borked1",
-			Script:        `return {"key1"   BROKEN `,
-			ExpectedKeys:  1,
-			ExpectedError: true,
-			Wants:         []string{`test_exporter_last_scrape_error`, `err="ERR Error compiling script`, `test_script_result{filename="test.lua"} 0`},
+			Name:   "borked1",
+			Script: `return {"key1"   BROKEN `,
+			Wants:  []string{`test_exporter_last_scrape_error`, `err="ERR Error compiling script`, `test_script_result{filename="test.lua"} 0`},
 		},
 		{
-			Name:          "borked2",
-			Script:        `return {"key1", "abc"}`,
-			ExpectedKeys:  1,
-			ExpectedError: true,
-			Wants:         []string{`test_exporter_last_scrape_error{err="strconv.ParseFloat: parsing \"abc\": invalid syntax"} 1`, `test_script_result{filename="test.lua"} 0`},
+			Name:   "borked2",
+			Script: `return {"key1", "abc"}`,
+			Wants:  []string{`test_exporter_last_scrape_error{err="strconv.ParseFloat: parsing \"abc\": invalid syntax"} 1`, `test_script_result{filename="test.lua"} 0`},
 		},
 		{
 			Name:              "borked3",
 			Script:            `redis.call('SET', 'foo', 'bar'); return {"key1", "123"}`,
 			LuaScriptReadOnly: true,
-			ExpectedKeys:      1,
-			ExpectedError:     true,
 			Wants:             []string{`test_exporter_last_scrape_error`, `err="ERR Write commands are not allowed from read-only scripts.`, `test_script_result{filename="test.lua"} 0`},
 		},
 	} {

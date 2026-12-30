@@ -210,34 +210,20 @@ func TestValkeyClusterDatabases(t *testing.T) {
 			t.Error("exported a key from a denied database")
 		}
 
-		// Bind the connection to the first shard, then follow MOVED to another
-		// shard and back. Each new connection must select DB 3.
+		// Bind to a remote shard, then deny SELECT on the local node.
+		// The MOVED back to this node must surface the failed SELECT.
 		c, err := exporter.connectToRedisClusterDatabase(3)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer c.Close()
-		for _, key := range []string{keys[0], keys[2], keys[0]} {
-			if got, err := redis.Int(c.Do("GET", key)); err != nil || got != 13 {
-				t.Fatalf("GET %s = %d, %v; want 13 from DB 3", key, got, err)
-			}
+		if got, err := redis.Int(c.Do("GET", keys[2])); err != nil || got != 13 {
+			t.Fatalf("remote GET = %d, %v; want 13 from DB 3", got, err)
 		}
-
-		// Deny SELECT only on the redirect target. The same GET must now fail.
-		_, err = local.Do("GET", keys[2])
-		moved := redisc.ParseRedir(err)
-		if moved == nil || moved.Type != "MOVED" {
-			t.Fatalf("GET %s: expected MOVED, got %v", keys[2], err)
-		}
-		target, err := redis.Dial("tcp", moved.Addr)
-		if err != nil {
+		if _, err := local.Do("ACL", "SETUSER", "cluster-db-test", "-select"); err != nil {
 			t.Fatal(err)
 		}
-		defer target.Close()
-		if _, err := target.Do("ACL", "SETUSER", "cluster-db-test", "-select"); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := c.Do("GET", keys[2]); err == nil || !strings.Contains(err.Error(), "NOPERM") {
+		if _, err := c.Do("GET", keys[0]); err == nil || !strings.Contains(err.Error(), "NOPERM") {
 			t.Fatalf("redirected GET error = %v; want NOPERM", err)
 		}
 	})

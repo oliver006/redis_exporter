@@ -12,8 +12,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/prometheus/client_golang/prometheus"
 )
 
 func TestCreateClientTLSConfig(t *testing.T) {
@@ -160,57 +158,23 @@ func TestVerifiedIPTargetFailsWithoutTLSServerName(t *testing.T) {
 }
 
 func TestRedisAndValkeyTLSSchemes(t *testing.T) {
-	for _, host := range []string{
-		os.Getenv("TEST_REDIS7_TLS_URI"),
-		os.Getenv("TEST_VALKEY9_TLS_URI"),
-	} {
-		t.Run(host, func(t *testing.T) {
-			if host == "" {
-				t.Skip("missing TLS Redis test URI")
+	for _, env := range []string{"TEST_REDIS7_TLS_URI", "TEST_VALKEY9_TLS_URI"} {
+		t.Run(env, func(t *testing.T) {
+			uri := os.Getenv(env)
+			if uri == "" {
+				t.Skipf("%s is not set", env)
 			}
-
-			e, _ := NewRedisExporter(host,
-				Options{
-					SkipTLSVerification: true,
-					ClientCertFile:      "../contrib/tls/redis.crt",
-					ClientKeyFile:       "../contrib/tls/redis.key",
-				},
-			)
-			c, err := e.connectToRedis()
+			e, err := NewRedisExporter(uri, Options{
+				Namespace:           "test",
+				SkipTLSVerification: true,
+				ClientCertFile:      "../contrib/tls/redis.crt",
+				ClientKeyFile:       "../contrib/tls/redis.key",
+			})
 			if err != nil {
-				t.Fatalf("connectToRedis() err: %s", err)
+				t.Fatal(err)
 			}
-
-			if _, err := c.Do("PING", ""); err != nil {
-				t.Errorf("PING err: %s", err)
-			}
-
-			c.Close()
-
-			chM := make(chan prometheus.Metric)
-			go func() {
-				e.Collect(chM)
-				close(chM)
-			}()
-
-			tsts := []struct {
-				in    string
-				found bool
-			}{
-				{in: "db_keys"},
-				{in: "commands_total"},
-				{in: "total_connections_received"},
-				{in: "used_memory"},
-			}
-			for m := range chM {
-				desc := m.Desc().String()
-				for i := range tsts {
-					if strings.Contains(desc, tsts[i].in) {
-						tsts[i].found = true
-					}
-				}
-			}
-
+			requireConnectionTestPing(t, e)
+			requireConnectionTestScrape(t, e, "1", `test_exporter_last_scrape_error{err=""} 0`)
 		})
 	}
 }
