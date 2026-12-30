@@ -24,7 +24,7 @@ func TestSanitizeMetricName(t *testing.T) {
 func TestRegisterConstHistogram(t *testing.T) {
 	metricName := "foo"
 	for _, inc := range []bool{false, true} {
-		exp := getTestExporterWithOptions(t, Options{Namespace: "test", AppendInstanceRoleLabel: inc})
+		exp := newTestExporter(t, "", Options{Namespace: "test", AppendInstanceRoleLabel: inc})
 		ch := make(chan prometheus.Metric)
 		go func() {
 			exp.createMetricDescription(metricName, []string{"test"})
@@ -50,7 +50,7 @@ func TestRegisterConstHistogram(t *testing.T) {
 func TestRegisterConstMetric(t *testing.T) {
 	metricName := "bar"
 	for _, inc := range []bool{false, true} {
-		exp := getTestExporterWithOptions(t, Options{Namespace: "test", AppendInstanceRoleLabel: inc})
+		exp := newTestExporter(t, "", Options{Namespace: "test", AppendInstanceRoleLabel: inc})
 		ch := make(chan prometheus.Metric)
 		go func() {
 			exp.createMetricDescription(metricName, []string{"test"})
@@ -74,7 +74,7 @@ func TestRegisterConstMetric(t *testing.T) {
 }
 
 func TestFindOrCreateMetricsDescriptionFindExisting(t *testing.T) {
-	exp := getTestExporter(t)
+	exp := newTestExporter(t, "", Options{Namespace: "test"})
 	exp.metricDescriptions = map[string]*prometheus.Desc{}
 
 	metricName := "foo"
@@ -93,7 +93,7 @@ func TestFindOrCreateMetricsDescriptionFindExisting(t *testing.T) {
 }
 
 func TestFindOrCreateMetricsDescriptionCreateNew(t *testing.T) {
-	exp := getTestExporter(t)
+	exp := newTestExporter(t, "", Options{Namespace: "test"})
 	exp.metricDescriptions = map[string]*prometheus.Desc{}
 
 	metricName := "foo"
@@ -107,10 +107,7 @@ func TestFindOrCreateMetricsDescriptionCreateNew(t *testing.T) {
 }
 
 func TestValkeyActiveTimeMetrics(t *testing.T) {
-	exp, err := NewRedisExporter("unix:///tmp/doesnt.matter", Options{Namespace: "test"})
-	if err != nil {
-		t.Fatalf("NewRedisExporter() err: %s", err)
-	}
+	exp := newTestExporter(t, "", Options{Namespace: "test"})
 
 	info := `# CPU
 used_active_time_main_thread:12.5
@@ -167,10 +164,7 @@ used_active_time_io_thread_foo:4.5
 }
 
 func TestRedis810InfoMetrics(t *testing.T) {
-	exp, err := NewRedisExporter("unix:///tmp/doesnt.matter", Options{Namespace: "test"})
-	if err != nil {
-		t.Fatalf("NewRedisExporter() err: %s", err)
-	}
+	exp := newTestExporter(t, "", Options{Namespace: "test"})
 
 	info := `# Memory
 used_memory_hash_templates:8192

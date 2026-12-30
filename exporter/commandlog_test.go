@@ -1,7 +1,6 @@
 package exporter
 
 import (
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,12 +18,9 @@ const (
 )
 
 func TestCommandLog(t *testing.T) {
-	addr := os.Getenv("TEST_VALKEY9_URI")
-	if addr == "" {
-		t.Skipf("TEST_VALKEY9_URI not set - skipping")
-	}
+	addr := requireTestURI(t, "TEST_VALKEY9_URI")
 
-	e := getTestExporterWithAddr(addr)
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
 	defer cleanupCommandLogTest(t, addr)
 
 	t.Run("slow", func(t *testing.T) {
@@ -122,17 +118,14 @@ func assertCommandLogGauge(t *testing.T, e *Exporter, metricName string, want fl
 func TestCommandLogUnsupported(t *testing.T) {
 	for _, envVar := range []string{"TEST_REDIS7_URI", "TEST_REDIS8_URI"} {
 		t.Run(envVar, func(t *testing.T) {
-			addr := os.Getenv(envVar)
-			if addr == "" {
-				t.Skipf("%s not set - skipping", envVar)
-			}
+			addr := requireTestURI(t, envVar)
 
 			errsBefore, err := totalErrorReplies(addr)
 			if err != nil {
 				t.Fatalf("couldn't read total_error_replies, err: %s", err)
 			}
 
-			e := getTestExporterWithAddr(addr)
+			e := newTestExporter(t, addr, Options{Namespace: "test"})
 
 			for range 3 {
 				if _, found := collectCommandLogMetricValue(e, "commandlog_slow_length"); found {

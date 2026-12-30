@@ -2,8 +2,6 @@ package exporter
 
 import (
 	"errors"
-	"net/http/httptest"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -21,31 +19,6 @@ type scanStreamFixture struct {
 	groups     []streamGroupsInfo
 	consumers  []streamGroupConsumersInfo
 }
-
-type redisReply struct {
-	value any
-	err   error
-}
-
-type queuedRedisConn struct {
-	replies []redisReply
-	calls   [][]any
-}
-
-func (c *queuedRedisConn) Close() error { return nil }
-func (c *queuedRedisConn) Err() error   { return nil }
-func (c *queuedRedisConn) Do(commandName string, args ...any) (any, error) {
-	c.calls = append(c.calls, append([]any{commandName}, args...))
-	if len(c.replies) == 0 {
-		return nil, errors.New("unexpected Redis command")
-	}
-	reply := c.replies[0]
-	c.replies = c.replies[1:]
-	return reply.value, reply.err
-}
-func (c *queuedRedisConn) Send(string, ...any) error { return nil }
-func (c *queuedRedisConn) Flush() error              { return nil }
-func (c *queuedRedisConn) Receive() (any, error)     { return nil, nil }
 
 var (
 	TestStreamTimestamps = []string{
@@ -186,10 +159,7 @@ func TestGetStreamInfoErrorsAndFallbacks(t *testing.T) {
 }
 
 func TestRedisIDMPAndXNACKStreamMetrics(t *testing.T) {
-	e, err := NewRedisExporter("redis://localhost:6379", Options{Namespace: "test"})
-	if err != nil {
-		t.Fatalf("NewRedisExporter() err: %s", err)
-	}
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 	info := &streamInfo{
 		IDMPAvailable:  true,
 		IDMPDuration:   60,
@@ -262,10 +232,7 @@ func TestRedisIDMPAndXNACKStreamMetrics(t *testing.T) {
 }
 
 func TestStreamMetricsOmitUnavailableIDMPAndXNACKState(t *testing.T) {
-	e, err := NewRedisExporter("redis://localhost:6379", Options{Namespace: "test"})
-	if err != nil {
-		t.Fatalf("NewRedisExporter() err: %s", err)
-	}
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 	info := &streamInfo{StreamGroupsInfo: []streamGroupsInfo{{Name: "workers"}}}
 
 	ch := make(chan prometheus.Metric)
@@ -282,10 +249,7 @@ func TestStreamMetricsOmitUnavailableIDMPAndXNACKState(t *testing.T) {
 }
 
 func TestStreamGroupNilLagAndEntriesRead(t *testing.T) {
-	e, err := NewRedisExporter("redis://localhost:6379", Options{Namespace: "test"})
-	if err != nil {
-		t.Fatalf("NewRedisExporter() err: %s", err)
-	}
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 
 	for _, test := range []struct {
 		name        string
@@ -363,11 +327,7 @@ func TestStreamGroupNilLagAndEntriesRead(t *testing.T) {
 }
 
 func TestStreamsGetStreamInfo(t *testing.T) {
-	if os.Getenv("TEST_REDIS6_URI") == "" {
-		t.Skipf("TEST_REDIS6_URI not set - skipping")
-	}
-
-	addr := os.Getenv("TEST_REDIS6_URI")
+	addr := requireTestURI(t, "TEST_REDIS6_URI")
 	c, err := redis.DialURL(addr)
 	if err != nil {
 		t.Fatalf("Couldn't connect to %#v: %#v", addr, err)
@@ -430,11 +390,7 @@ func TestStreamsGetStreamInfo(t *testing.T) {
 }
 
 func TestStreamsGetStreamInfoUsingValkey9(t *testing.T) {
-	if os.Getenv("TEST_VALKEY9_URI") == "" {
-		t.Skipf("TEST_VALKEY9_URI not set - skipping")
-	}
-
-	addr := strings.Replace(os.Getenv("TEST_VALKEY9_URI"), "valkey://", "redis://", 1)
+	addr := strings.Replace(requireTestURI(t, "TEST_VALKEY9_URI"), "valkey://", "redis://", 1)
 	c, err := redis.DialURL(addr)
 	if err != nil {
 		t.Fatalf("Couldn't connect to %#v: %#v", addr, err)
@@ -497,10 +453,7 @@ func TestStreamsGetStreamInfoUsingValkey9(t *testing.T) {
 }
 
 func TestStreamsScanStreamGroups123(t *testing.T) {
-	if os.Getenv("TEST_REDIS6_URI") == "" {
-		t.Skipf("TEST_REDIS6_URI not set - skipping")
-	}
-	addr := os.Getenv("TEST_REDIS6_URI")
+	addr := requireTestURI(t, "TEST_REDIS6_URI")
 
 	c, err := redis.DialURL(addr)
 	if err != nil {
@@ -610,10 +563,7 @@ func TestStreamsScanStreamGroups123(t *testing.T) {
 }
 
 func TestStreamsScanStreamGroupsUsingValkey9(t *testing.T) {
-	if os.Getenv("TEST_VALKEY9_URI") == "" {
-		t.Skipf("TEST_VALKEY9_URI not set - skipping")
-	}
-	addr := strings.Replace(os.Getenv("TEST_VALKEY9_URI"), "valkey://", "redis://", 1)
+	addr := strings.Replace(requireTestURI(t, "TEST_VALKEY9_URI"), "valkey://", "redis://", 1)
 	db := dbNumStr
 
 	c, err := redis.DialURL(addr)
@@ -724,10 +674,7 @@ func TestStreamsScanStreamGroupsUsingValkey9(t *testing.T) {
 }
 
 func TestStreamsScanStreamGroupsConsumers(t *testing.T) {
-	if os.Getenv("TEST_REDIS_URI") == "" {
-		t.Skipf("TEST_REDIS_URI not set - skipping")
-	}
-	addr := os.Getenv("TEST_REDIS_URI")
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	db := dbNumStr
 
 	c, err := redis.DialURL(addr)
@@ -818,14 +765,8 @@ func TestStreamsScanStreamGroupsConsumers(t *testing.T) {
 }
 
 func TestStreamsExtractStreamMetrics(t *testing.T) {
-	if os.Getenv("TEST_REDIS_URI") == "" {
-		t.Skipf("TEST_REDIS_URI not set - skipping")
-	}
-	addr := os.Getenv("TEST_REDIS_URI")
-	e, _ := NewRedisExporter(
-		addr,
-		Options{Namespace: "test", CheckSingleStreams: dbNumStrFull + "=" + TestKeyNameStream},
-	)
+	addr := requireTestURI(t, "TEST_REDIS_URI")
+	e := newTestExporter(t, addr, Options{Namespace: "test", CheckSingleStreams: dbNumStrFull + "=" + TestKeyNameStream})
 	c, err := redis.DialURL(addr)
 	if err != nil {
 		t.Fatalf("Couldn't connect to %#v: %#v", addr, err)
@@ -877,15 +818,9 @@ func TestStreamsExtractStreamMetrics(t *testing.T) {
 }
 
 func TestStreamsExtractStreamMetricsSkipsNonStreamKeys(t *testing.T) {
-	if os.Getenv("TEST_REDIS_URI") == "" {
-		t.Skipf("TEST_REDIS_URI not set - skipping")
-	}
-	addr := os.Getenv("TEST_REDIS_URI")
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	nonStreamKey := TestKeyNameStream + "-hash"
-	e, _ := NewRedisExporter(
-		addr,
-		Options{Namespace: "test", CheckStreams: dbNumStrFull + "=" + TestKeyNameStream + "*", CheckKeysBatchSize: 1000},
-	)
+	e := newTestExporter(t, addr, Options{Namespace: "test", CheckStreams: dbNumStrFull + "=" + TestKeyNameStream + "*", CheckKeysBatchSize: 1000})
 	c, err := redis.DialURL(addr)
 	if err != nil {
 		t.Fatalf("Couldn't connect to %#v: %#v", addr, err)
@@ -935,14 +870,8 @@ func TestStreamsExtractStreamMetricsSkipsNonStreamKeys(t *testing.T) {
 }
 
 func TestStreamsExtractStreamMetricsExcludeConsumer(t *testing.T) {
-	if os.Getenv("TEST_REDIS_URI") == "" {
-		t.Skipf("TEST_REDIS_URI not set - skipping")
-	}
-	addr := os.Getenv("TEST_REDIS_URI")
-	e, _ := NewRedisExporter(
-		addr,
-		Options{Namespace: "test", CheckSingleStreams: dbNumStrFull + "=" + TestKeyNameStream, StreamsExcludeConsumerMetrics: true},
-	)
+	addr := requireTestURI(t, "TEST_REDIS_URI")
+	e := newTestExporter(t, addr, Options{Namespace: "test", CheckSingleStreams: dbNumStrFull + "=" + TestKeyNameStream, StreamsExcludeConsumerMetrics: true})
 	c, err := redis.DialURL(addr)
 	if err != nil {
 		t.Fatalf("Couldn't connect to %#v: %#v", addr, err)
@@ -1010,21 +939,14 @@ func TestStreamsExtractStreamMetricsExcludeConsumer(t *testing.T) {
 }
 
 func TestClusterStreamMetricsExtraction(t *testing.T) {
-	if os.Getenv("TEST_VALKEY_CLUSTER_MASTER_URI") == "" {
-		t.Skipf("TEST_VALKEY_CLUSTER_MASTER_URI not set - skipping cluster stream test")
-	}
-
-	clusterURI := os.Getenv("TEST_VALKEY_CLUSTER_MASTER_URI")
+	clusterURI := requireTestURI(t, "TEST_VALKEY_CLUSTER_MASTER_URI")
 
 	// Test streams to create
 	testStreams := []string{"audit_stream", "sa_audit_stream", "test_stream_cluster"}
 
 	// Setup cluster connection to create test streams
 	// Use cluster-aware connection to avoid MOVED errors
-	tempExporter, err := NewRedisExporter(clusterURI, Options{IsCluster: true})
-	if err != nil {
-		t.Fatalf("Couldn't create temp exporter for cluster setup: %v", err)
-	}
+	tempExporter := newTestExporter(t, clusterURI, Options{IsCluster: true})
 
 	c, err := tempExporter.connectToRedisCluster()
 	if err != nil {
@@ -1061,23 +983,13 @@ func TestClusterStreamMetricsExtraction(t *testing.T) {
 	// redis_exporter --check-single-streams=audit,sa_audit --is-cluster=true
 	streamConfig := "db0=audit_stream,db0=sa_audit_stream,db0=test_stream_cluster"
 
-	e, err := NewRedisExporter(
-		clusterURI,
-		Options{
-			Namespace:          "test",
-			CheckSingleStreams: streamConfig,
-			IsCluster:          true,
-		},
-	)
-	if err != nil {
-		t.Fatalf("NewRedisExporter() err: %s", err)
-	}
+	e := newTestExporter(t, clusterURI, Options{
+		Namespace:          "test",
+		CheckSingleStreams: streamConfig,
+		IsCluster:          true,
+	})
 
-	// Test the full HTTP endpoint (this tests the complete path including cluster connection fix)
-	ts := httptest.NewServer(e)
-	defer ts.Close()
-
-	metricsOutput := downloadURL(t, ts.URL+"/metrics")
+	metricsOutput := scrapeMetrics(t, e)
 
 	// Check if we got HTML instead of metrics (indicates an error during metrics collection)
 	if strings.Contains(metricsOutput, "<html>") {

@@ -1,7 +1,6 @@
 package exporter
 
 import (
-	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -44,10 +43,7 @@ type keyGroupData struct {
 }
 
 func TestKeyGroupMetrics(t *testing.T) {
-	if os.Getenv("TEST_REDIS_URI") == "" {
-		t.Skipf("TEST_REDIS_URI not set - skipping")
-	}
-	addr := os.Getenv("TEST_REDIS_URI")
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	c, err := redis.DialURL(addr)
 	if err != nil {
 		t.Fatalf("Couldn't connect to %#v: %#v", addr, err)
@@ -102,15 +98,12 @@ func TestKeyGroupMetrics(t *testing.T) {
 
 	for _, tst := range tsts {
 		t.Run(tst.name, func(t *testing.T) {
-			e, _ := NewRedisExporter(
-				addr,
-				Options{
-					Namespace:            "test",
-					CheckKeyGroups:       tst.checkKeyGroups,
-					CheckKeysBatchSize:   1000,
-					MaxDistinctKeyGroups: tst.maxDistinctKeyGroups,
-				},
-			)
+			e := newTestExporter(t, addr, Options{
+				Namespace:            "test",
+				CheckKeyGroups:       tst.checkKeyGroups,
+				CheckKeysBatchSize:   1000,
+				MaxDistinctKeyGroups: tst.maxDistinctKeyGroups,
+			})
 			for {
 				chM := make(chan prometheus.Metric)
 				go func() {

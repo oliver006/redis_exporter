@@ -27,6 +27,7 @@ openssl req \
         -CA ${dir}/ca.crt \
         -CAkey ${dir}/ca.key \
         -CAserial ${dir}/ca.txt \
+        -extfile <(echo "subjectAltName=DNS:localhost") \
         -CAcreateserial \
         -days 3650 \
         -out ${dir}/redis.crt

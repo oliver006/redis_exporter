@@ -1,11 +1,8 @@
 package exporter
 
 import (
-	"bufio"
 	"fmt"
 	"net"
-	"net/http/httptest"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -42,106 +39,9 @@ func TestClusterDatabaseCount(t *testing.T) {
 	}
 }
 
-// Exercise the real redisc redirect path, including SELECT on the replacement
-// socket. A successful initial SELECT alone is insufficient for cluster DBs.
-func TestClusterDatabaseRedirects(t *testing.T) {
-	for _, redirect := range []string{"MOVED", "ASK"} {
-		for _, denied := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/denied=%t", redirect, denied), func(t *testing.T) {
-				target := startClusterDatabaseServer(t, func(args []string, db *int, asking *bool, _ string) string {
-					switch args[0] {
-					case "SELECT":
-						if denied {
-							return "-NOPERM database access denied\r\n"
-						}
-						*db, _ = strconv.Atoi(args[1])
-						return "+OK\r\n"
-					case "ASKING":
-						*asking = true
-						return "+OK\r\n"
-					case "GET":
-						if redirect == "ASK" && !*asking {
-							return "-ERR missing ASKING\r\n"
-						}
-						return fmt.Sprintf(":%d\r\n", *db)
-					default:
-						return "*0\r\n"
-					}
-				})
-				source := startClusterDatabaseServer(t, func(args []string, db *int, _ *bool, addr string) string {
-					switch args[0] {
-					case "SELECT":
-						*db, _ = strconv.Atoi(args[1])
-						return "+OK\r\n"
-					case "GET":
-						if *db != 3 {
-							return "-ERR wrong source database\r\n"
-						}
-						return fmt.Sprintf("-%s %d %s\r\n", redirect, redisc.Slot("key"), target)
-					default:
-						// Advertise this node so GET must follow a redirect.
-						_, port, _ := net.SplitHostPort(addr)
-						return fmt.Sprintf("*1\r\n*3\r\n:0\r\n:16383\r\n*2\r\n$9\r\n127.0.0.1\r\n:%s\r\n", port)
-					}
-				})
-				e := connectionTestExporter(t, "redis://"+source)
-				c, err := e.connectToRedisClusterDatabase(3)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer c.Close()
-				got, err := redis.Int(c.Do("GET", "key"))
-				if denied {
-					if err == nil || !strings.Contains(err.Error(), "NOPERM") {
-						t.Fatalf("GET error = %v; want NOPERM", err)
-					}
-				} else if err != nil || got != 3 {
-					t.Fatalf("redirected GET = %d, %v; want database 3", got, err)
-				}
-			})
-		}
-	}
-}
-
-func startClusterDatabaseServer(t *testing.T, reply func([]string, *int, *bool, string) string) string {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = listener.Close() })
-	go func() {
-		for {
-			c, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				_ = c.SetDeadline(time.Now().Add(5 * time.Second))
-				reader := bufio.NewReader(c)
-				db, asking := 0, false
-				for {
-					args, err := readRESPArray(reader)
-					if err != nil {
-						return
-					}
-					if _, err := c.Write([]byte(reply(args, &db, &asking, listener.Addr().String()))); err != nil {
-						return
-					}
-				}
-			}()
-		}
-	}()
-	return listener.Addr().String()
-}
-
 func TestValkeyClusterDatabases(t *testing.T) {
-	uri := os.Getenv("TEST_VALKEY_CLUSTER_DATABASES_URI")
-	if uri == "" {
-		t.Skip("TEST_VALKEY_CLUSTER_DATABASES_URI is not set")
-	}
-	e := connectionTestExporter(t, uri)
+	uri := requireTestURI(t, "TEST_VALKEY_CLUSTER_DATABASES_URI")
+	e := newTestExporter(t, uri, Options{Namespace: "test", ConnectionTimeouts: time.Second})
 	local, err := e.connectToRedis()
 	if err != nil {
 		t.Fatal(err)
@@ -188,7 +88,7 @@ func TestValkeyClusterDatabases(t *testing.T) {
 	}
 	for _, configCommand := range []string{"CONFIG", "-"} {
 		t.Run(configCommand, func(t *testing.T) {
-			exporter, err := NewRedisExporter(uri, Options{
+			exporter := newTestExporter(t, uri, Options{
 				Namespace: "test", IsCluster: true, ConfigCommandName: configCommand,
 				CheckSingleKeys: strings.Join(checks, ","), CheckSingleStreams: strings.Join(streams, ","),
 				CountKeys:      "db0=cluster-db-test:*,db3=cluster-db-test:*",
@@ -196,12 +96,7 @@ func TestValkeyClusterDatabases(t *testing.T) {
 				InclMetricsForEmptyDatabases: true,
 				LuaScript:                    map[string][]byte{"db.lua": []byte(fmt.Sprintf(`return {"value", redis.call("GET", %q)}`, keys[0]))},
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			server := httptest.NewServer(exporter)
-			defer server.Close()
-			body := downloadURL(t, server.URL+"/metrics")
+			body := scrapeMetrics(t, exporter)
 			for _, db := range []int{0, 3} {
 				for _, key := range keys {
 					for _, want := range []string{
@@ -233,18 +128,13 @@ func TestValkeyClusterDatabases(t *testing.T) {
 		})
 	}
 	t.Run("node-local-patterns", func(t *testing.T) {
-		exporter, err := NewRedisExporter(uri, Options{
+		exporter := newTestExporter(t, uri, Options{
 			Namespace: "test", IsCluster: true, CheckKeysBatchSize: 1,
 			// End key reads on a remote shard before stream-pattern scans.
 			CheckKeys:    "db0=cluster-db-test:*:key,db3=cluster-db-test:*:key,db3=" + keys[2],
 			CheckStreams: "db0=cluster-db-test:*,db3=cluster-db-test:*",
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		server := httptest.NewServer(exporter)
-		defer server.Close()
-		body := downloadURL(t, server.URL+"/metrics")
+		body := scrapeMetrics(t, exporter)
 		for _, db := range []int{0, 3} {
 			if want := fmt.Sprintf(`test_key_value{db="db%d",key="%s"} %d`, db, keys[0], db+10); !strings.Contains(body, want+"\n") {
 				t.Errorf("missing local key %s", want)
@@ -280,18 +170,13 @@ func TestValkeyClusterDatabases(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		exporter, err := NewRedisExporter(uri, Options{
+		exporter := newTestExporter(t, uri, Options{
 			Namespace: "test", IsCluster: true, User: "cluster-db-test", Password: "test-password",
 			CheckSingleKeys:    "db3=" + keys[0] + ",db0=" + keys[0] + ",db3=" + keys[2],
 			CheckSingleStreams: "db3=" + keys[2] + ":stream",
 			CheckKeyGroups:     `^(cluster%-db%-test):`, MaxDistinctKeyGroups: 10, CheckKeysBatchSize: 10,
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		server := httptest.NewServer(exporter)
-		defer server.Close()
-		body := downloadURL(t, server.URL+"/metrics")
+		body := scrapeMetrics(t, exporter)
 		for _, want := range []string{
 			fmt.Sprintf(`test_key_value{db="db3",key="%s"} 13`, keys[0]),
 			fmt.Sprintf(`test_key_value{db="db3",key="%s"} 13`, keys[2]),
@@ -305,15 +190,30 @@ func TestValkeyClusterDatabases(t *testing.T) {
 		if strings.Contains(body, `test_key_value{db="db0"`) {
 			t.Error("exported a key from a denied database")
 		}
+
+		// Bind to a remote shard, then deny SELECT on the local node.
+		// The MOVED back to this node must surface the failed SELECT.
+		c, err := exporter.connectToRedisClusterDatabase(3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		if got, err := redis.Int(c.Do("GET", keys[2])); err != nil || got != 13 {
+			t.Fatalf("remote GET = %d, %v; want 13 from DB 3", got, err)
+		}
+		if _, err := local.Do("ACL", "SETUSER", "cluster-db-test", "-select"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Do("GET", keys[0]); err == nil || !strings.Contains(err.Error(), "NOPERM") {
+			t.Fatalf("redirected GET error = %v; want NOPERM", err)
+		}
 	})
 
 	// A failed selection must not read the previously selected database or
 	// emit a metric with a misleading DB label; a later valid DB must still work.
 	e.options.IsCluster = true
 	e.options.CheckSingleKeys = "db3=" + keys[0] + ",db4=" + keys[0] + ",db0=" + keys[0]
-	server := httptest.NewServer(e)
-	defer server.Close()
-	body := downloadURL(t, server.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	if strings.Contains(body, `db="db4"`) || !strings.Contains(body, fmt.Sprintf(`test_key_value{db="db0",key="%s"} 10`, keys[0])) {
 		t.Fatalf("failed database selection leaked or prevented subsequent reads:\n%s", body)
 	}

@@ -1,8 +1,6 @@
 package exporter
 
 import (
-	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 
@@ -11,19 +9,14 @@ import (
 )
 
 func TestKeysizesMetrics(t *testing.T) {
-	addr := os.Getenv("TEST_REDIS8_URI")
-	if addr == "" {
-		t.Skip("TEST_REDIS8_URI not set - skipping")
-	}
+	addr := requireTestURI(t, "TEST_REDIS8_URI")
 
 	setupTestKeys(t, addr)
 	defer deleteTestKeys(t, addr)
 
-	e := getTestExporterWithAddrAndOptions(addr, Options{Namespace: "test", InclKeysizesMetrics: true})
-	ts := httptest.NewServer(e)
-	defer ts.Close()
+	e := newTestExporter(t, addr, Options{Namespace: "test", InclKeysizesMetrics: true})
 
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	for _, metric := range []string{
 		`test_keysizes_key_count{bucket=`,
 		`measure="sizes"`,
@@ -36,19 +29,14 @@ func TestKeysizesMetrics(t *testing.T) {
 }
 
 func TestKeysizesMetricsDisabledByDefault(t *testing.T) {
-	addr := os.Getenv("TEST_REDIS8_URI")
-	if addr == "" {
-		t.Skip("TEST_REDIS8_URI not set - skipping")
-	}
+	addr := requireTestURI(t, "TEST_REDIS8_URI")
 
 	setupTestKeys(t, addr)
 	defer deleteTestKeys(t, addr)
 
-	e := getTestExporterWithAddr(addr)
-	ts := httptest.NewServer(e)
-	defer ts.Close()
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
 
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	if strings.Contains(body, "test_keysizes_key_count") {
 		t.Errorf("keysizes metrics exported without --include-keysizes-metrics")
 	}
@@ -91,7 +79,7 @@ func TestParseKeysizesBucket(t *testing.T) {
 }
 
 func TestHandleMetricsKeysizes(t *testing.T) {
-	e := getTestExporterWithAddr("redis://localhost:6379")
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 	ch := make(chan prometheus.Metric, 10)
 
 	// non-keysizes fields and malformed entries register nothing and don't panic

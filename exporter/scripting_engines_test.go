@@ -1,23 +1,16 @@
 package exporter
 
 import (
-	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 )
 
 func TestScriptingEngineMetrics(t *testing.T) {
-	addr := os.Getenv("TEST_VALKEY9_URI")
-	if addr == "" {
-		t.Skip("TEST_VALKEY9_URI not set - skipping")
-	}
+	addr := requireTestURI(t, "TEST_VALKEY9_URI")
 
-	e := getTestExporterWithAddr(addr)
-	ts := httptest.NewServer(e)
-	defer ts.Close()
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
 
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	for _, metric := range []string{
 		"test_scripting_engines_count",
 		"test_scripting_engines_memory_used_bytes",

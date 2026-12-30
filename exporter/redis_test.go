@@ -1,18 +1,47 @@
 package exporter
 
 import (
-	"net/http/httptest"
+	"errors"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 )
 
+type redisReply struct {
+	value any
+	err   error
+}
+
+// queuedRedisConn returns the supplied replies in order for Do and Receive.
+type queuedRedisConn struct {
+	replies []redisReply
+	calls   [][]any
+}
+
+func (c *queuedRedisConn) Close() error              { return nil }
+func (c *queuedRedisConn) Err() error                { return nil }
+func (c *queuedRedisConn) Send(string, ...any) error { return nil }
+func (c *queuedRedisConn) Flush() error              { return nil }
+
+func (c *queuedRedisConn) Do(commandName string, args ...any) (any, error) {
+	c.calls = append(c.calls, append([]any{commandName}, args...))
+	return c.Receive()
+}
+
+func (c *queuedRedisConn) Receive() (any, error) {
+	if len(c.replies) == 0 {
+		return nil, errors.New("no Redis reply queued")
+	}
+	reply := c.replies[0]
+	c.replies = c.replies[1:]
+	return reply.value, reply.err
+}
+
 func TestHostVariations(t *testing.T) {
-	host := strings.ReplaceAll(os.Getenv("TEST_REDIS_URI"), "redis://", "")
+	host := strings.ReplaceAll(requireTestURI(t, "TEST_REDIS_URI"), "redis://", "")
 
 	for _, prefix := range []string{"", "redis://", "tcp://", "REDIS://"} {
-		e, _ := NewRedisExporter(prefix+host, Options{SkipTLSVerification: true})
+		e := newTestExporter(t, prefix+host, Options{SkipTLSVerification: true})
 		c, err := e.connectToRedis()
 		if err != nil {
 			t.Errorf("connectToRedis() err: %s", err)
@@ -28,9 +57,9 @@ func TestHostVariations(t *testing.T) {
 }
 
 func TestValkeyScheme(t *testing.T) {
-	host := os.Getenv("TEST_VALKEY9_URI")
+	host := requireTestURI(t, "TEST_VALKEY9_URI")
 
-	e, _ := NewRedisExporter(host, Options{SkipTLSVerification: true})
+	e := newTestExporter(t, host, Options{SkipTLSVerification: true})
 	c, err := e.connectToRedis()
 	if err != nil {
 		t.Fatalf("connectToRedis() err: %s", err)
@@ -44,10 +73,7 @@ func TestValkeyScheme(t *testing.T) {
 }
 
 func TestPasswordProtectedInstance(t *testing.T) {
-	userAddr := os.Getenv("TEST_USER_PWD_REDIS_URI")
-	if userAddr == "" {
-		t.Skipf("Skipping TestHTTPScrapeWithPasswordFile, missing env variables")
-	}
+	userAddr := requireTestURI(t, "TEST_USER_PWD_REDIS_URI")
 
 	parsedPassword := ""
 	parsed, err := url.Parse(userAddr)
@@ -63,7 +89,7 @@ func TestPasswordProtectedInstance(t *testing.T) {
 	}{
 		{
 			name: "TEST_PWD_REDIS_URI",
-			addr: os.Getenv("TEST_PWD_REDIS_URI"),
+			addr: requireTestURI(t, "TEST_PWD_REDIS_URI"),
 		},
 		{
 			name: "TEST_USER_PWD_REDIS_URI",
@@ -79,17 +105,13 @@ func TestPasswordProtectedInstance(t *testing.T) {
 
 	for _, tst := range tsts {
 		t.Run(tst.name, func(t *testing.T) {
-			e, _ := NewRedisExporter(
-				tst.addr,
-				Options{
-					Namespace: "test",
-					User:      tst.user,
-					Password:  tst.pwd,
-				})
-			ts := httptest.NewServer(e)
-			defer ts.Close()
+			e := newTestExporter(t, tst.addr, Options{
+				Namespace: "test",
+				User:      tst.user,
+				Password:  tst.pwd,
+			})
 
-			body := downloadURL(t, ts.URL+"/metrics")
+			body := scrapeMetrics(t, e)
 			if !strings.Contains(body, "test_up 1") {
 				t.Errorf(`%s - response to /metric doesn't contain "test_up 1"`, tst)
 			}
@@ -98,29 +120,20 @@ func TestPasswordProtectedInstance(t *testing.T) {
 }
 
 func TestPasswordInvalid(t *testing.T) {
-	if os.Getenv("TEST_PWD_REDIS_URI") == "" {
-		t.Skipf("TEST_PWD_REDIS_URI not set - skipping")
-	}
-
 	testPwd := "redis-password"
-	uri := strings.Replace(os.Getenv("TEST_PWD_REDIS_URI"), testPwd, "wrong-pwd", -1)
+	uri := strings.Replace(requireTestURI(t, "TEST_PWD_REDIS_URI"), testPwd, "wrong-pwd", -1)
 
-	e, _ := NewRedisExporter(uri, Options{Namespace: "test"})
-	ts := httptest.NewServer(e)
-	defer ts.Close()
+	e := newTestExporter(t, uri, Options{Namespace: "test"})
 
 	want := `test_exporter_last_scrape_error{err="WRONGPASS invalid username-password pair or user is disabled."} 1`
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	if !strings.Contains(body, want) {
 		t.Errorf(`error, expected string "%s" in body, got body: \n\n%s`, want, body)
 	}
 }
 
 func TestConnectToClusterUsingPasswordFile(t *testing.T) {
-	clusterUri := os.Getenv("TEST_VALKEY_CLUSTER_PASSWORD_URI")
-	if clusterUri == "" {
-		t.Skipf("TEST_VALKEY_CLUSTER_PASSWORD_URI is not set")
-	}
+	clusterUri := requireTestURI(t, "TEST_VALKEY_CLUSTER_PASSWORD_URI")
 	passMap := map[string]string{clusterUri: "redis-password"}
 	wrongPassMap := map[string]string{"redis://valkey-cluster-password-wrong:7006": "redis-password"}
 
@@ -136,7 +149,7 @@ func TestConnectToClusterUsingPasswordFile(t *testing.T) {
 	}
 	for _, tst := range tsts {
 		t.Run(tst.name, func(t *testing.T) {
-			e, _ := NewRedisExporter(clusterUri, Options{
+			e := newTestExporter(t, clusterUri, Options{
 				SkipTLSVerification: true,
 				PasswordMap:         tst.passMap,
 				IsCluster:           tst.isCluster,
@@ -154,10 +167,7 @@ func TestConnectToClusterUsingPasswordFile(t *testing.T) {
 }
 
 func TestConnectToClusterUsingPasswordInURL(t *testing.T) {
-	clusterUri := os.Getenv("TEST_VALKEY_CLUSTER_PASSWORD_URI")
-	if clusterUri == "" {
-		t.Skipf("TEST_VALKEY_CLUSTER_PASSWORD_URI is not set")
-	}
+	clusterUri := requireTestURI(t, "TEST_VALKEY_CLUSTER_PASSWORD_URI")
 
 	// password file key for the "bob@" case
 	bobURI := strings.Replace(clusterUri, "://", "://bob@", 1)
@@ -177,7 +187,7 @@ func TestConnectToClusterUsingPasswordInURL(t *testing.T) {
 		{userInfo: "redis-password@"},
 	} {
 		t.Run(tst.userInfo, func(t *testing.T) {
-			e, _ := NewRedisExporter(strings.Replace(clusterUri, "://", "://"+tst.userInfo, 1), tst.opts)
+			e := newTestExporter(t, strings.Replace(clusterUri, "://", "://"+tst.userInfo, 1), tst.opts)
 			c, err := e.connectToRedisCluster()
 			if err != nil {
 				t.Fatalf("connectToRedisCluster() err: %s", err)
