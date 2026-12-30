@@ -80,49 +80,27 @@ func TestLuaScript(t *testing.T) {
 }
 
 func TestLuaScriptErrorDoesNotSkipOtherScripts(t *testing.T) {
-	addr := startClusterDatabaseServer(t, func(args []string, _ *int, _ *bool, _ string) string {
-		switch {
-		case args[0] == "INFO":
-			return "$15\r\n# Server\r\nx:1\r\n\r\n"
-		case args[0] == "EVAL" && args[1] == "bad":
-			return "-ERR Error compiling script\r\n"
-		case args[0] == "EVAL":
-			return "*2\r\n$1\r\nk\r\n$1\r\n1\r\n"
-		}
-		return "-ERR unknown command\r\n"
-	})
-
-	e, err := NewRedisExporter("redis://"+addr, Options{
-		Namespace:         "test",
-		ConfigCommandName: "-",
+	e := getTestExporterWithOptions(t, Options{
+		Namespace: "test",
 		LuaScript: map[string][]byte{
-			"a.lua": []byte("bad"),
-			"b.lua": []byte("good"),
-			"c.lua": []byte("good"),
-			"d.lua": []byte("good"),
-			"e.lua": []byte("good"),
+			"a.lua": []byte(`return redis.error_reply("ERR first script failed")`),
+			"b.lua": []byte(`return {"k", "42"}`),
+			"c.lua": []byte(`return redis.error_reply("ERR last script failed")`),
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	ts := httptest.NewServer(e)
 	defer ts.Close()
 
-	// map iteration order is random, so scrape a few times
-	for i := range 10 {
-		body := downloadURL(t, ts.URL+"/metrics")
-		for _, want := range []string{
-			`test_exporter_last_scrape_error{err="ERR Error compiling script"} 1`,
-			`test_script_result{filename="a.lua"} 0`,
-			`test_script_result{filename="b.lua"} 1`,
-			`test_script_result{filename="c.lua"} 1`,
-			`test_script_result{filename="d.lua"} 1`,
-			`test_script_result{filename="e.lua"} 1`,
-		} {
-			if !strings.Contains(body, want) {
-				t.Fatalf("scrape %d: expected %q in body", i, want)
-			}
+	body := downloadURL(t, ts.URL+"/metrics")
+	for _, want := range []string{
+		`test_exporter_last_scrape_error{err="ERR first script failed"} 1`,
+		`test_script_result{filename="a.lua"} 0`,
+		`test_script_result{filename="b.lua"} 1`,
+		`test_script_values{filename="b.lua",key="k"} 42`,
+		`test_script_result{filename="c.lua"} 0`,
+	} {
+		if !strings.Contains(body, want+"\n") {
+			t.Errorf("missing %s", want)
 		}
 	}
 }

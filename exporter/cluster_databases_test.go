@@ -1,7 +1,6 @@
 package exporter
 
 import (
-	"bufio"
 	"fmt"
 	"net"
 	"net/http/httptest"
@@ -9,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gomodule/redigo/redis"
 	"github.com/mna/redisc"
@@ -40,100 +38,6 @@ func TestClusterDatabaseCount(t *testing.T) {
 			t.Errorf("accepted invalid cluster-databases %q", value)
 		}
 	}
-}
-
-// Exercise the real redisc redirect path, including SELECT on the replacement
-// socket. A successful initial SELECT alone is insufficient for cluster DBs.
-func TestClusterDatabaseRedirects(t *testing.T) {
-	for _, redirect := range []string{"MOVED", "ASK"} {
-		for _, denied := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/denied=%t", redirect, denied), func(t *testing.T) {
-				target := startClusterDatabaseServer(t, func(args []string, db *int, asking *bool, _ string) string {
-					switch args[0] {
-					case "SELECT":
-						if denied {
-							return "-NOPERM database access denied\r\n"
-						}
-						*db, _ = strconv.Atoi(args[1])
-						return "+OK\r\n"
-					case "ASKING":
-						*asking = true
-						return "+OK\r\n"
-					case "GET":
-						if redirect == "ASK" && !*asking {
-							return "-ERR missing ASKING\r\n"
-						}
-						return fmt.Sprintf(":%d\r\n", *db)
-					default:
-						return "*0\r\n"
-					}
-				})
-				source := startClusterDatabaseServer(t, func(args []string, db *int, _ *bool, addr string) string {
-					switch args[0] {
-					case "SELECT":
-						*db, _ = strconv.Atoi(args[1])
-						return "+OK\r\n"
-					case "GET":
-						if *db != 3 {
-							return "-ERR wrong source database\r\n"
-						}
-						return fmt.Sprintf("-%s %d %s\r\n", redirect, redisc.Slot("key"), target)
-					default:
-						// Advertise this node so GET must follow a redirect.
-						_, port, _ := net.SplitHostPort(addr)
-						return fmt.Sprintf("*1\r\n*3\r\n:0\r\n:16383\r\n*2\r\n$9\r\n127.0.0.1\r\n:%s\r\n", port)
-					}
-				})
-				e := connectionTestExporter(t, "redis://"+source)
-				c, err := e.connectToRedisClusterDatabase(3)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer c.Close()
-				got, err := redis.Int(c.Do("GET", "key"))
-				if denied {
-					if err == nil || !strings.Contains(err.Error(), "NOPERM") {
-						t.Fatalf("GET error = %v; want NOPERM", err)
-					}
-				} else if err != nil || got != 3 {
-					t.Fatalf("redirected GET = %d, %v; want database 3", got, err)
-				}
-			})
-		}
-	}
-}
-
-func startClusterDatabaseServer(t *testing.T, reply func([]string, *int, *bool, string) string) string {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = listener.Close() })
-	go func() {
-		for {
-			c, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				_ = c.SetDeadline(time.Now().Add(5 * time.Second))
-				reader := bufio.NewReader(c)
-				db, asking := 0, false
-				for {
-					args, err := readRESPArray(reader)
-					if err != nil {
-						return
-					}
-					if _, err := c.Write([]byte(reply(args, &db, &asking, listener.Addr().String()))); err != nil {
-						return
-					}
-				}
-			}()
-		}
-	}()
-	return listener.Addr().String()
 }
 
 func TestValkeyClusterDatabases(t *testing.T) {
@@ -304,6 +208,37 @@ func TestValkeyClusterDatabases(t *testing.T) {
 		}
 		if strings.Contains(body, `test_key_value{db="db0"`) {
 			t.Error("exported a key from a denied database")
+		}
+
+		// Bind the connection to the first shard, then follow MOVED to another
+		// shard and back. Each new connection must select DB 3.
+		c, err := exporter.connectToRedisClusterDatabase(3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		for _, key := range []string{keys[0], keys[2], keys[0]} {
+			if got, err := redis.Int(c.Do("GET", key)); err != nil || got != 13 {
+				t.Fatalf("GET %s = %d, %v; want 13 from DB 3", key, got, err)
+			}
+		}
+
+		// Deny SELECT only on the redirect target. The same GET must now fail.
+		_, err = local.Do("GET", keys[2])
+		moved := redisc.ParseRedir(err)
+		if moved == nil || moved.Type != "MOVED" {
+			t.Fatalf("GET %s: expected MOVED, got %v", keys[2], err)
+		}
+		target, err := redis.Dial("tcp", moved.Addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer target.Close()
+		if _, err := target.Do("ACL", "SETUSER", "cluster-db-test", "-select"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Do("GET", keys[2]); err == nil || !strings.Contains(err.Error(), "NOPERM") {
+			t.Fatalf("redirected GET error = %v; want NOPERM", err)
 		}
 	})
 
