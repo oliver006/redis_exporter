@@ -450,6 +450,8 @@ func TestGetKeysFromPatterns(t *testing.T) {
 	keys := []dbKeyPair{
 		{db: dbMain, key: "dbMainNoPattern1"},
 		{db: dbMain, key: "*SomePattern*"},
+		// A failed SELECT must preserve the earlier matches and allow later scans.
+		{db: dbInvalid, key: "*SomePattern*"},
 		{db: dbAlt, key: "dbAltNoPattern1"},
 		{db: dbAlt, key: "*SomePattern*"},
 	}
@@ -522,24 +524,6 @@ func TestGetKeysFromPatterns(t *testing.T) {
 		if len(got) != 0 {
 			t.Errorf("Error expected with invalid database %#v, got valid response: %#v", invalidKeys, got)
 		}
-	}
-}
-
-func TestGetKeysFromPatternsSkipsFailingDB(t *testing.T) {
-	conn := &queuedRedisConn{replies: []redisReply{
-		{value: "OK"}, // SELECT 0
-		{value: []any{[]byte("0"), []any{[]byte("a:1")}}},
-		{err: redis.Error("ERR DB index is out of range")}, // SELECT 99
-		{value: "OK"}, // SELECT 1
-		{value: []any{[]byte("0"), []any{[]byte("b:1")}}},
-	}}
-
-	got, err := getKeysFromPatterns(conn, []dbKeyPair{{db: "0", key: "a:*"}, {db: "99", key: "c:*"}, {db: "1", key: "b:*"}}, defaultCount, "")
-	if err != nil {
-		t.Errorf("getKeysFromPatterns() err: %s", err)
-	}
-	if want := []dbKeyPair{{db: "0", key: "a:1"}, {db: "1", key: "b:1"}}; !reflect.DeepEqual(got, want) {
-		t.Errorf("getKeysFromPatterns() = %v, want %v", got, want)
 	}
 }
 
@@ -915,26 +899,6 @@ func TestRedis88ArrayGetKeyInfo(t *testing.T) {
 	}
 }
 
-// pipelinedRedisConn answers Receive() from a queue, one reply per sent command.
-type pipelinedRedisConn struct {
-	queuedRedisConn
-	sent [][]any
-}
-
-func (c *pipelinedRedisConn) Send(commandName string, args ...any) error {
-	c.sent = append(c.sent, append([]any{commandName}, args...))
-	return nil
-}
-
-func (c *pipelinedRedisConn) Receive() (any, error) {
-	if len(c.replies) == 0 {
-		return nil, fmt.Errorf("no reply queued")
-	}
-	reply := c.replies[0]
-	c.replies = c.replies[1:]
-	return reply.value, reply.err
-}
-
 func TestCheckKeysPipelinedTypeError(t *testing.T) {
 	/*
 		A TYPE error (e.g. NOPERM for a key outside the ACL user's key patterns)
@@ -943,14 +907,14 @@ func TestCheckKeysPipelinedTypeError(t *testing.T) {
 	e, _ := NewRedisExporter("redis://localhost:6379", Options{Namespace: "test"})
 
 	noPerm := redis.Error("NOPERM No permissions to access a key")
-	conn := &pipelinedRedisConn{queuedRedisConn: queuedRedisConn{replies: []redisReply{
+	conn := &queuedRedisConn{replies: []redisReply{
 		{value: "OK"},       // SELECT 0
 		{err: noPerm},       // TYPE denied
 		{err: noPerm},       // MEMORY USAGE denied
 		{value: "list"},     // TYPE jobs
 		{value: int64(128)}, // MEMORY USAGE jobs
 		{value: int64(5)},   // LLEN jobs
-	}}}
+	}}
 
 	ch := make(chan prometheus.Metric, 10)
 	e.extractCheckKeyMetricsPipelined(ch, conn, []dbKeyPair{{db: "0", key: "denied"}, {db: "0", key: "jobs"}})
@@ -992,13 +956,13 @@ func TestCheckKeysPipelinedSelectError(t *testing.T) {
 	*/
 	e, _ := NewRedisExporter("redis://localhost:6379", Options{Namespace: "test"})
 
-	conn := &pipelinedRedisConn{queuedRedisConn: queuedRedisConn{replies: []redisReply{
+	conn := &queuedRedisConn{replies: []redisReply{
 		{err: redis.Error("ERR DB index is out of range")}, // SELECT 99
 		{value: "list"},     // TYPE jobs, answered from the previously selected db
 		{value: int64(128)}, // MEMORY USAGE jobs
 		{value: "none"},     // TYPE missing
 		{value: nil},        // MEMORY USAGE missing
-	}}}
+	}}
 
 	ch := make(chan prometheus.Metric, 10)
 	e.extractCheckKeyMetricsPipelined(ch, conn, []dbKeyPair{{db: "99", key: "jobs"}, {db: "99", key: "missing"}})

@@ -22,31 +22,6 @@ type scanStreamFixture struct {
 	consumers  []streamGroupConsumersInfo
 }
 
-type redisReply struct {
-	value any
-	err   error
-}
-
-type queuedRedisConn struct {
-	replies []redisReply
-	calls   [][]any
-}
-
-func (c *queuedRedisConn) Close() error { return nil }
-func (c *queuedRedisConn) Err() error   { return nil }
-func (c *queuedRedisConn) Do(commandName string, args ...any) (any, error) {
-	c.calls = append(c.calls, append([]any{commandName}, args...))
-	if len(c.replies) == 0 {
-		return nil, errors.New("unexpected Redis command")
-	}
-	reply := c.replies[0]
-	c.replies = c.replies[1:]
-	return reply.value, reply.err
-}
-func (c *queuedRedisConn) Send(string, ...any) error { return nil }
-func (c *queuedRedisConn) Flush() error              { return nil }
-func (c *queuedRedisConn) Receive() (any, error)     { return nil, nil }
-
 var (
 	TestStreamTimestamps = []string{
 		"1638006862416-0",

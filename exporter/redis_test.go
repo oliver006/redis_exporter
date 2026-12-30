@@ -1,12 +1,43 @@
 package exporter
 
 import (
+	"errors"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 )
+
+type redisReply struct {
+	value any
+	err   error
+}
+
+// queuedRedisConn returns the supplied replies in order for Do and Receive.
+type queuedRedisConn struct {
+	replies []redisReply
+	calls   [][]any
+}
+
+func (c *queuedRedisConn) Close() error              { return nil }
+func (c *queuedRedisConn) Err() error                { return nil }
+func (c *queuedRedisConn) Send(string, ...any) error { return nil }
+func (c *queuedRedisConn) Flush() error              { return nil }
+
+func (c *queuedRedisConn) Do(commandName string, args ...any) (any, error) {
+	c.calls = append(c.calls, append([]any{commandName}, args...))
+	return c.Receive()
+}
+
+func (c *queuedRedisConn) Receive() (any, error) {
+	if len(c.replies) == 0 {
+		return nil, errors.New("no Redis reply queued")
+	}
+	reply := c.replies[0]
+	c.replies = c.replies[1:]
+	return reply.value, reply.err
+}
 
 func TestHostVariations(t *testing.T) {
 	host := strings.ReplaceAll(os.Getenv("TEST_REDIS_URI"), "redis://", "")

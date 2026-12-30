@@ -14,26 +14,6 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-type sentinelConfigConn struct {
-	reply any
-}
-
-func (c *sentinelConfigConn) Close() error { return nil }
-func (c *sentinelConfigConn) Err() error   { return nil }
-func (c *sentinelConfigConn) Do(string, ...any) (any, error) {
-	return c.reply, nil
-}
-func (c *sentinelConfigConn) Send(string, ...any) error { return nil }
-func (c *sentinelConfigConn) Flush() error              { return nil }
-func (c *sentinelConfigConn) Receive() (any, error)     { return nil, nil }
-
-func sentinelConfigReply() []any {
-	return []any{
-		[]byte("sentinel-pass"), []byte("application-secret-canary"),
-		[]byte("resolve-hostnames"), []byte("yes"),
-	}
-}
-
 func collectSentinelConfigKeyValues(t *testing.T, redact bool) []*dto.Metric {
 	t.Helper()
 
@@ -47,7 +27,11 @@ func collectSentinelConfigKeyValues(t *testing.T, redact bool) []*dto.Metric {
 	}
 
 	ch := make(chan prometheus.Metric, 8)
-	e.extractSentinelConfig(ch, &sentinelConfigConn{reply: sentinelConfigReply()})
+	config := []any{
+		[]byte("sentinel-pass"), []byte("application-secret-canary"),
+		[]byte("resolve-hostnames"), []byte("yes"),
+	}
+	e.extractSentinelConfig(ch, &queuedRedisConn{replies: []redisReply{{value: config}}})
 	close(ch)
 
 	var metrics []*dto.Metric
@@ -123,15 +107,6 @@ func TestSentinelConfigRedaction(t *testing.T) {
 }
 
 func TestSentinelConfigDebugLogDoesNotContainValues(t *testing.T) {
-	e, err := NewRedisExporter("", Options{
-		Namespace:           "test",
-		InclConfigMetrics:   true,
-		RedactConfigMetrics: false,
-	})
-	if err != nil {
-		t.Fatalf("NewRedisExporter: %v", err)
-	}
-
 	logger := log.StandardLogger()
 	originalOutput := logger.Out
 	originalLevel := logger.GetLevel()
@@ -144,9 +119,7 @@ func TestSentinelConfigDebugLogDoesNotContainValues(t *testing.T) {
 	logger.SetOutput(&logs)
 	logger.SetLevel(log.DebugLevel)
 
-	ch := make(chan prometheus.Metric, 8)
-	e.extractSentinelConfig(ch, &sentinelConfigConn{reply: sentinelConfigReply()})
-	close(ch)
+	collectSentinelConfigKeyValues(t, false)
 
 	for _, value := range []string{"application-secret-canary", "yes"} {
 		if strings.Contains(logs.String(), value) {
