@@ -1,6 +1,8 @@
 package exporter
 
 import (
+	"maps"
+	"slices"
 	"strconv"
 
 	"github.com/gomodule/redigo/redis"
@@ -28,14 +30,22 @@ func (e *Exporter) extractLuaScriptMetrics(ch chan<- prometheus.Metric, c redis.
 		return nil
 	}
 
-	for key, stringVal := range kv {
-		val, err := strconv.ParseFloat(stringVal, 64)
+	// export every valid value even if one can't be parsed, in a stable order so the reported error doesn't change between scrapes
+	var parseErr error
+	for _, key := range slices.Sorted(maps.Keys(kv)) {
+		val, err := strconv.ParseFloat(kv[key], 64)
 		if err != nil {
-			log.Errorf("Error parsing lua script results, err: %s", err)
-			e.registerConstMetricGauge(ch, "script_result", 0, filename)
-			return err
+			log.Errorf("Error parsing lua script result for key %s, err: %s", key, err)
+			if parseErr == nil {
+				parseErr = err
+			}
+			continue
 		}
 		e.registerConstMetricGauge(ch, "script_values", val, key, filename)
+	}
+	if parseErr != nil {
+		e.registerConstMetricGauge(ch, "script_result", 0, filename)
+		return parseErr
 	}
 	e.registerConstMetricGauge(ch, "script_result", 1, filename)
 	return nil

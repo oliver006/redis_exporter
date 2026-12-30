@@ -87,3 +87,27 @@ func TestLuaScriptErrorDoesNotSkipOtherScripts(t *testing.T) {
 		}
 	}
 }
+
+func TestLuaScriptInvalidValueDoesNotSkipOtherValues(t *testing.T) {
+	addr := requireTestURI(t, "TEST_REDIS_URI")
+	e := newTestExporter(t, addr, Options{
+		Namespace: "test",
+		LuaScript: map[string][]byte{
+			"test.lua": []byte(`return {"a", "1", "b", "not-a-number", "c", "3", "d", "4", "e", "n/a", "f", "6"}`),
+		},
+	})
+
+	body := scrapeMetrics(t, e)
+	for _, want := range []string{
+		`test_exporter_last_scrape_error{err="strconv.ParseFloat: parsing \"not-a-number\": invalid syntax"} 1`,
+		`test_script_result{filename="test.lua"} 0`,
+		`test_script_values{filename="test.lua",key="a"} 1`,
+		`test_script_values{filename="test.lua",key="c"} 3`,
+		`test_script_values{filename="test.lua",key="d"} 4`,
+		`test_script_values{filename="test.lua",key="f"} 6`,
+	} {
+		if !strings.Contains(body, want+"\n") {
+			t.Errorf("missing %s", want)
+		}
+	}
+}
