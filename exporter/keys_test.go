@@ -525,6 +525,24 @@ func TestGetKeysFromPatterns(t *testing.T) {
 	}
 }
 
+func TestGetKeysFromPatternsSkipsFailingDB(t *testing.T) {
+	conn := &queuedRedisConn{replies: []redisReply{
+		{value: "OK"}, // SELECT 0
+		{value: []any{[]byte("0"), []any{[]byte("a:1")}}},
+		{err: redis.Error("ERR DB index is out of range")}, // SELECT 99
+		{value: "OK"}, // SELECT 1
+		{value: []any{[]byte("0"), []any{[]byte("b:1")}}},
+	}}
+
+	got, err := getKeysFromPatterns(conn, []dbKeyPair{{db: "0", key: "a:*"}, {db: "99", key: "c:*"}, {db: "1", key: "b:*"}}, defaultCount, "")
+	if err != nil {
+		t.Errorf("getKeysFromPatterns() err: %s", err)
+	}
+	if want := []dbKeyPair{{db: "0", key: "a:1"}, {db: "1", key: "b:1"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("getKeysFromPatterns() = %v, want %v", got, want)
+	}
+}
+
 func TestKeySizeList(t *testing.T) {
 	s := dbNumStrFull + "=" + testKeysList[0]
 	e, _ := NewRedisExporter(

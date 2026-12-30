@@ -443,7 +443,8 @@ func getKeysFromPatterns(c redis.Conn, keys []dbKeyPair, count int64, keyType st
 	for _, k := range keys {
 		if globPattern.MatchString(k.key) {
 			if _, err := doRedisCmd(c, "SELECT", k.db); err != nil {
-				return expandedKeys, err
+				log.Errorf("Couldn't select database '%s' for pattern '%s': %s", k.db, k.key, err)
+				continue
 			}
 			keyNames, err := redis.Strings(scanKeys(c, k.key, count, keyType))
 			if err != nil {
