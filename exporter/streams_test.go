@@ -2,7 +2,6 @@ package exporter
 
 import (
 	"errors"
-	"net/http/httptest"
 	"os"
 	"reflect"
 	"strings"
@@ -1048,11 +1047,7 @@ func TestClusterStreamMetricsExtraction(t *testing.T) {
 		t.Fatalf("NewRedisExporter() err: %s", err)
 	}
 
-	// Test the full HTTP endpoint (this tests the complete path including cluster connection fix)
-	ts := httptest.NewServer(e)
-	defer ts.Close()
-
-	metricsOutput := downloadURL(t, ts.URL+"/metrics")
+	metricsOutput := scrapeMetrics(t, e)
 
 	// Check if we got HTML instead of metrics (indicates an error during metrics collection)
 	if strings.Contains(metricsOutput, "<html>") {

@@ -10,7 +10,6 @@ package exporter
 
 import (
 	"fmt"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -318,16 +317,13 @@ func deleteTestKeysCluster(t *testing.T, addr string) error {
 func TestIncludeSystemMemoryMetric(t *testing.T) {
 	for _, inc := range []bool{false, true} {
 		e, _ := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test", InclSystemMetrics: inc})
-		ts := httptest.NewServer(e)
 
-		body := downloadURL(t, ts.URL+"/metrics")
+		body := scrapeMetrics(t, e)
 		if inc && !strings.Contains(body, "total_system_memory_bytes") {
 			t.Errorf("want metrics to include total_system_memory_bytes, have:\n%s", body)
 		} else if !inc && strings.Contains(body, "total_system_memory_bytes") {
 			t.Errorf("did NOT want metrics to include total_system_memory_bytes, have:\n%s", body)
 		}
-
-		ts.Close()
 	}
 }
 
@@ -389,22 +385,20 @@ func TestParseConfigArrayValues(t *testing.T) {
 func TestIncludeConfigMetrics(t *testing.T) {
 	for _, inc := range []bool{false, true} {
 		e, _ := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test", InclConfigMetrics: inc})
-		ts := httptest.NewServer(e)
 
 		what := `test_config_key_value{key="appendonly",value="no"}`
 
-		body := downloadURL(t, ts.URL+"/metrics")
+		body := scrapeMetrics(t, e)
 		if inc && !strings.Contains(body, what) {
 			t.Errorf("want metrics to include test_config_key_value, have:\n%s", body)
 		} else if !inc && strings.Contains(body, what) {
 			t.Errorf("did NOT want metrics to include test_config_key_value, have:\n%s", body)
 		}
-
-		ts.Close()
 	}
 }
 
 func TestClientOutputBufferLimitMetrics(t *testing.T) {
+	body := scrapeMetrics(t, getTestExporter(t))
 	for _, class := range []string{
 		`normal`,
 		`pubsub`,
@@ -415,22 +409,12 @@ func TestClientOutputBufferLimitMetrics(t *testing.T) {
 			`soft`,
 		} {
 			want := fmt.Sprintf("%s{class=\"%s\",limit=\"%s\"}", "config_client_output_buffer_limit_bytes", class, limit)
-			e, _ := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test"})
-			ts := httptest.NewServer(e)
-
-			body := downloadURL(t, ts.URL+"/metrics")
-
 			if !strings.Contains(body, want) {
 				t.Errorf("want metrics to include %s, have:\n%s", want, body)
 			}
 		}
 
 		want := fmt.Sprintf("%s{class=\"%s\",limit=\"soft\"}", "config_client_output_buffer_limit_overcome_seconds", class)
-		e, _ := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test"})
-		ts := httptest.NewServer(e)
-
-		body := downloadURL(t, ts.URL+"/metrics")
-
 		if !strings.Contains(body, want) {
 			t.Errorf("want metrics to include %s, have:\n%s", want, body)
 		}
@@ -439,10 +423,8 @@ func TestClientOutputBufferLimitMetrics(t *testing.T) {
 
 func TestConfigReplBacklogSizeMetric(t *testing.T) {
 	e := getTestExporter(t)
-	ts := httptest.NewServer(e)
-	defer ts.Close()
 
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 
 	want := "test_config_repl_backlog_size "
 	if !strings.Contains(body, want) {
@@ -457,16 +439,13 @@ func TestExcludeConfigMetricsViaCONFIGCommand(t *testing.T) {
 				Namespace:         "test",
 				ConfigCommandName: "-",
 				InclConfigMetrics: inc})
-		ts := httptest.NewServer(e)
 
 		what := `test_config_key_value{key="appendonly",value="no"}`
 
-		body := downloadURL(t, ts.URL+"/metrics")
+		body := scrapeMetrics(t, e)
 		if strings.Contains(body, what) {
 			t.Fatalf("found test_config_key_value but should have skipped CONFIG call")
 		}
-
-		ts.Close()
 	}
 }
 
@@ -512,20 +491,18 @@ func TestNonExistingHost(t *testing.T) {
 
 func TestKeysReset(t *testing.T) {
 	e, _ := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test", CheckSingleKeys: dbNumStrFull + "=" + testKeys[0]})
-	ts := httptest.NewServer(e)
-	defer ts.Close()
 
 	setupTestKeys(t, os.Getenv("TEST_REDIS_URI"))
 	defer deleteTestKeys(t, os.Getenv("TEST_REDIS_URI"))
 
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	if !strings.Contains(body, testKeys[0]) {
 		t.Errorf("Did not find key %q\n%s", testKeys[0], body)
 	}
 
 	deleteTestKeys(t, os.Getenv("TEST_REDIS_URI"))
 
-	body = downloadURL(t, ts.URL+"/metrics")
+	body = scrapeMetrics(t, e)
 	if !strings.Contains(body, testKeys[0]) {
 		t.Errorf("Key %q (from check-single-keys) should be available in metrics with default value 0\n%s", testKeys[0], body)
 	}
@@ -538,16 +515,13 @@ func TestRedisMetricsOnly(t *testing.T) {
 		if err != nil {
 			t.Fatalf(`error when creating exporter with registry: %s`, err)
 		}
-		ts := httptest.NewServer(e)
 
-		body := downloadURL(t, ts.URL+"/metrics")
+		body := scrapeMetrics(t, e)
 		if inc && strings.Contains(body, "exporter_build_info") {
 			t.Errorf("want metrics to include exporter_build_info, have:\n%s", body)
 		} else if !inc && !strings.Contains(body, "exporter_build_info") {
 			t.Errorf("did NOT want metrics to include exporter_build_info, have:\n%s", body)
 		}
-
-		ts.Close()
 	}
 }
 
@@ -558,9 +532,8 @@ func TestRedisAppendInstanceRoleLabel(t *testing.T) {
 		if err != nil {
 			t.Fatalf(`error when creating exporter with registry: %s`, err)
 		}
-		ts := httptest.NewServer(e)
 
-		body := downloadURL(t, ts.URL+"/metrics")
+		body := scrapeMetrics(t, e)
 		if inc && !strings.Contains(body, "instance_role") {
 			t.Errorf("want metrics to include instance_role label, have:\n%s", body)
 		} else if inc && strings.Contains(body, "instance_role=\"\"") {
@@ -568,8 +541,6 @@ func TestRedisAppendInstanceRoleLabel(t *testing.T) {
 		} else if !inc && strings.Contains(body, "instance_role") {
 			t.Errorf("did NOT want metrics to include instance_role label, have:\n%s", body)
 		}
-
-		ts.Close()
 	}
 }
 
@@ -579,9 +550,8 @@ func TestConnectionDurations(t *testing.T) {
 
 	for _, inclPing := range []bool{false, true} {
 		e, _ := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test", PingOnConnect: inclPing})
-		ts := httptest.NewServer(e)
 
-		body := downloadURL(t, ts.URL+"/metrics")
+		body := scrapeMetrics(t, e)
 		if inclPing && !strings.Contains(body, metric1) {
 			t.Fatalf("want metrics to include %s, have:\n%s", metric1, body)
 		} else if !inclPing && strings.Contains(body, metric1) {
@@ -592,7 +562,6 @@ func TestConnectionDurations(t *testing.T) {
 		if !strings.Contains(body, metric2) {
 			t.Fatalf("want metrics to include %s, have:\n%s", metric2, body)
 		}
-		ts.Close()
 	}
 }
 
@@ -604,19 +573,15 @@ func TestKeyDbMetrics(t *testing.T) {
 	setupTestKeys(t, os.Getenv("TEST_KEYDB01_URI"))
 	defer deleteTestKeys(t, os.Getenv("TEST_KEYDB01_URI"))
 
+	e := getTestExporterWithAddr(os.Getenv("TEST_KEYDB01_URI"))
+	body := scrapeMetrics(t, e)
 	for _, want := range []string{
 		`test_db_keys_cached`,
 		`test_storage_provider_read_hits`,
 	} {
-		e, _ := NewRedisExporter(os.Getenv("TEST_KEYDB01_URI"), Options{Namespace: "test"})
-		ts := httptest.NewServer(e)
-
-		body := downloadURL(t, ts.URL+"/metrics")
 		if !strings.Contains(body, want) {
 			t.Errorf("want metrics to include %s, have:\n%s", want, body)
 		}
-
-		ts.Close()
 	}
 }
 

@@ -1,7 +1,6 @@
 package exporter
 
 import (
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -20,10 +19,8 @@ func TestKeysizesMetrics(t *testing.T) {
 	defer deleteTestKeys(t, addr)
 
 	e := getTestExporterWithAddrAndOptions(addr, Options{Namespace: "test", InclKeysizesMetrics: true})
-	ts := httptest.NewServer(e)
-	defer ts.Close()
 
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	for _, metric := range []string{
 		`test_keysizes_key_count{bucket=`,
 		`measure="sizes"`,
@@ -45,10 +42,8 @@ func TestKeysizesMetricsDisabledByDefault(t *testing.T) {
 	defer deleteTestKeys(t, addr)
 
 	e := getTestExporterWithAddr(addr)
-	ts := httptest.NewServer(e)
-	defer ts.Close()
 
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	if strings.Contains(body, "test_keysizes_key_count") {
 		t.Errorf("keysizes metrics exported without --include-keysizes-metrics")
 	}

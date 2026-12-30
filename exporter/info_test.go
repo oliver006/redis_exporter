@@ -3,7 +3,6 @@ package exporter
 import (
 	"fmt"
 	"math"
-	"net/http/httptest"
 	"os"
 	"reflect"
 	"regexp"
@@ -275,9 +274,7 @@ func TestLiveThreadsMetricsOnMultiThreadRedis(t *testing.T) {
 		t.Fatalf("expected a Redis with several IO threads, got %d:\n%s", len(threads), info)
 	}
 
-	ts := httptest.NewServer(e)
-	defer ts.Close()
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 
 	for _, match := range threads {
 		thread := match[1]
@@ -351,9 +348,7 @@ func TestLiveKeyspaceExpiringItemsMetric(t *testing.T) {
 				t.Fatalf("INFO KEYSPACE missing %s=1:\n%s", tst.sourceField, info)
 			}
 
-			ts := httptest.NewServer(e)
-			defer ts.Close()
-			body := downloadURL(t, ts.URL+"/metrics")
+			body := scrapeMetrics(t, e)
 			if want := `test_db_keys_with_expiring_items{db="db15"} 1`; !strings.Contains(body, want) {
 				t.Errorf("missing metric %q:\n%s", want, body)
 			}
@@ -492,10 +487,8 @@ func TestInclMetricsForEmptyDatabases(t *testing.T) {
 					Namespace:                    "test",
 					InclMetricsForEmptyDatabases: inclMetrics,
 				})
-			ts := httptest.NewServer(e)
-			defer ts.Close()
 
-			body := downloadURL(t, ts.URL+"/metrics")
+			body := scrapeMetrics(t, e)
 			if inclMetrics {
 				if !strings.Contains(body, `test_db_keys{db="db10"} 0`) {
 					t.Errorf("Expected to find test_db_keys")
@@ -516,10 +509,8 @@ func TestClusterMaster(t *testing.T) {
 
 	addr := os.Getenv("TEST_VALKEY_CLUSTER_MASTER_URI")
 	e, _ := NewRedisExporter(addr, Options{Namespace: "test"})
-	ts := httptest.NewServer(e)
-	defer ts.Close()
 
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	log.Debugf("master - body: %s", body)
 	for _, want := range []string{
 		"test_instance_info{",
@@ -550,9 +541,8 @@ func TestClusterSkipCheckKeysIfMaster(t *testing.T) {
 					SkipCheckKeysForRoleMaster: skip,
 					IsCluster:                  true,
 				})
-			ts := httptest.NewServer(e)
 
-			body := downloadURL(t, ts.URL+"/metrics")
+			body := scrapeMetrics(t, e)
 
 			expectedMetricPresent := true
 			if skip && uri == uriMaster {
@@ -572,8 +562,6 @@ func TestClusterSkipCheckKeysIfMaster(t *testing.T) {
 					t.Fatalf("should have skipped it but found it, body:\n%s", body)
 				}
 			}
-
-			ts.Close()
 		}
 	}
 }
@@ -585,10 +573,8 @@ func TestClusterSlave(t *testing.T) {
 
 	addr := os.Getenv("TEST_VALKEY_CLUSTER_SLAVE_URI")
 	e, _ := NewRedisExporter(addr, Options{Namespace: "test"})
-	ts := httptest.NewServer(e)
-	defer ts.Close()
 
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	log.Debugf("slave - body: %s", body)
 	for _, want := range []string{
 		"test_instance_info",

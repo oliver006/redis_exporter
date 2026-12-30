@@ -2,7 +2,6 @@ package exporter
 
 import (
 	"fmt"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"reflect"
@@ -30,13 +29,11 @@ func TestKeyValuesAndSizes(t *testing.T) {
 			CheckSingleKeys: dbNumStrFull + "=" + url.QueryEscape(testKeys[0]),
 		},
 	)
-	ts := httptest.NewServer(e)
-	defer ts.Close()
 
 	setupTestKeys(t, os.Getenv("TEST_REDIS_URI"))
 	defer deleteTestKeys(t, os.Getenv("TEST_REDIS_URI"))
 
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	for _, want := range []string{
 		"test_key_size",
 		"test_key_value",
@@ -61,9 +58,8 @@ func TestKeyValuesAsLabel(t *testing.T) {
 				DisableExportingKeyValues: exc,
 			},
 		)
-		ts := httptest.NewServer(e)
 
-		body := downloadURL(t, ts.URL+"/metrics")
+		body := scrapeMetrics(t, e)
 		for _, match := range []string{
 			"key_value_as_string",
 			"test_key_value",
@@ -74,7 +70,6 @@ func TestKeyValuesAsLabel(t *testing.T) {
 				t.Fatalf("didn't find %s with DisableExportingKeyValues disabled, body: %s", match, body)
 			}
 		}
-		ts.Close()
 	}
 }
 
@@ -620,13 +615,11 @@ func TestCheckKeys(t *testing.T) {
 func TestCheckSingleKeyDefaultsTo0(t *testing.T) {
 	uri := os.Getenv("TEST_REDIS_URI")
 	e, _ := NewRedisExporter(uri, Options{Namespace: "test", CheckSingleKeys: "single"})
-	ts := httptest.NewServer(e)
-	defer ts.Close()
 
 	setupTestKeys(t, uri)
 	defer deleteTestKeys(t, uri)
 
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	if !strings.Contains(body, `test_key_size{db="db0",key="single"} 0`) {
 		t.Errorf("Expected metric `test_key_size` with key=`single` and value 0 but got:\n%s", body)
 	}
@@ -645,13 +638,11 @@ func TestCheckKeysMultipleDBs(t *testing.T) {
 			CheckKeys:          dbNumStr + "=" + "test*",
 			CheckKeysBatchSize: 1000,
 		})
-	ts := httptest.NewServer(e)
-	defer ts.Close()
 
 	setupTestKeys(t, uri)
 	defer deleteTestKeys(t, uri)
 
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 
 	for _, k := range []string{
 		`test_key_size{db="db0",key="single"} 0`, // non-existent key
@@ -690,13 +681,11 @@ func TestClusterGetKeyInfo(t *testing.T) {
 			IsCluster:       true,
 		},
 	)
-	ts := httptest.NewServer(e)
-	defer ts.Close()
 
 	setupTestKeysCluster(t, clusterUri)
 	defer deleteTestKeysCluster(t, clusterUri)
 
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	for _, want := range []string{
 		"key_value_as_string",
 		`test_key_size{db="db0",key="test-hll"} 3`,
@@ -721,8 +710,6 @@ func TestRedis88ClusterArrayGetKeyInfo(t *testing.T) {
 			IsCluster:       true,
 		},
 	)
-	ts := httptest.NewServer(e)
-	defer ts.Close()
 
 	fixtures := []keyFixture{
 		{"ARMSET", "array_test", []any{"0", "10", "5", "20", "100", "30"}},
@@ -738,7 +725,7 @@ func TestRedis88ClusterArrayGetKeyInfo(t *testing.T) {
 		c.Close()
 	}()
 
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	for _, want := range []string{
 		`test_key_size{db="db0",key="array_test"} 3`,
 		`test_key_size{db="db0",key="events:1"} 4`,
@@ -777,13 +764,11 @@ func TestGetKeyInfoWithMissingKey(t *testing.T) {
 			CheckSingleKeys: strings.Join(keys, ","),
 		},
 	)
-	ts := httptest.NewServer(e)
-	defer ts.Close()
 
 	setupTestKeys(t, uri)
 	defer deleteTestKeys(t, uri)
 
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	for _, k := range testKeys {
 		for _, w := range []string{
 			`test_key_memory_usage_bytes{db="%s",key="%s"}`,
@@ -886,10 +871,8 @@ func TestRedis88ArrayGetKeyInfo(t *testing.T) {
 			CheckSingleKeys: dbNumStr + "=" + "array_test",
 		},
 	)
-	ts := httptest.NewServer(e)
-	defer ts.Close()
 
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	for _, want := range []string{
 		`test_key_size{db="` + dbNumStrFull + `",key="array_test"} 3`,
 	} {

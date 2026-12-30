@@ -2,7 +2,6 @@ package exporter
 
 import (
 	"errors"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -117,10 +116,8 @@ func TestPasswordProtectedInstance(t *testing.T) {
 					User:      tst.user,
 					Password:  tst.pwd,
 				})
-			ts := httptest.NewServer(e)
-			defer ts.Close()
 
-			body := downloadURL(t, ts.URL+"/metrics")
+			body := scrapeMetrics(t, e)
 			if !strings.Contains(body, "test_up 1") {
 				t.Errorf(`%s - response to /metric doesn't contain "test_up 1"`, tst)
 			}
@@ -137,11 +134,9 @@ func TestPasswordInvalid(t *testing.T) {
 	uri := strings.Replace(os.Getenv("TEST_PWD_REDIS_URI"), testPwd, "wrong-pwd", -1)
 
 	e, _ := NewRedisExporter(uri, Options{Namespace: "test"})
-	ts := httptest.NewServer(e)
-	defer ts.Close()
 
 	want := `test_exporter_last_scrape_error{err="WRONGPASS invalid username-password pair or user is disabled."} 1`
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	if !strings.Contains(body, want) {
 		t.Errorf(`error, expected string "%s" in body, got body: \n\n%s`, want, body)
 	}

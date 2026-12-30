@@ -2,7 +2,6 @@ package exporter
 
 import (
 	"errors"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -35,9 +34,7 @@ func requireConnectionTestPing(t *testing.T, e *Exporter) {
 
 func requireConnectionTestScrape(t *testing.T, e *Exporter, up, scrapeError string) {
 	t.Helper()
-	ts := httptest.NewServer(e)
-	defer ts.Close()
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	for _, want := range []string{"\ntest_up " + up + "\n", "\n" + scrapeError + "\n"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("metrics missing %q:\n%s", want, body)
@@ -216,9 +213,7 @@ func TestInvalidAddressErrorDoesNotLeakPassword(t *testing.T) {
 				t.Fatalf("connectToRedisClusterDatabase(3) = %v; want %q", err, tst.want)
 			}
 
-			ts := httptest.NewServer(e)
-			defer ts.Close()
-			body := downloadURL(t, ts.URL+"/metrics")
+			body := scrapeMetrics(t, e)
 			if strings.Contains(body, "s3cret") {
 				t.Errorf("metrics contain the password:\n%s", body)
 			}

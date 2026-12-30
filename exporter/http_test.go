@@ -773,6 +773,18 @@ func TestBasicAuth(t *testing.T) {
 	}
 }
 
+func scrapeMetrics(t *testing.T, e *Exporter) string {
+	t.Helper()
+
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	w := httptest.NewRecorder()
+	e.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /metrics returned HTTP %d: %s", w.Code, w.Body)
+	}
+	return w.Body.String()
+}
+
 func downloadURL(t *testing.T, u string) string {
 	_, res := downloadURLWithStatusCode(t, u)
 	return res

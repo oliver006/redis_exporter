@@ -3,7 +3,6 @@ package exporter
 import (
 	"fmt"
 	"net"
-	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
@@ -103,9 +102,7 @@ func TestValkeyClusterDatabases(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			server := httptest.NewServer(exporter)
-			defer server.Close()
-			body := downloadURL(t, server.URL+"/metrics")
+			body := scrapeMetrics(t, exporter)
 			for _, db := range []int{0, 3} {
 				for _, key := range keys {
 					for _, want := range []string{
@@ -146,9 +143,7 @@ func TestValkeyClusterDatabases(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		server := httptest.NewServer(exporter)
-		defer server.Close()
-		body := downloadURL(t, server.URL+"/metrics")
+		body := scrapeMetrics(t, exporter)
 		for _, db := range []int{0, 3} {
 			if want := fmt.Sprintf(`test_key_value{db="db%d",key="%s"} %d`, db, keys[0], db+10); !strings.Contains(body, want+"\n") {
 				t.Errorf("missing local key %s", want)
@@ -193,9 +188,7 @@ func TestValkeyClusterDatabases(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		server := httptest.NewServer(exporter)
-		defer server.Close()
-		body := downloadURL(t, server.URL+"/metrics")
+		body := scrapeMetrics(t, exporter)
 		for _, want := range []string{
 			fmt.Sprintf(`test_key_value{db="db3",key="%s"} 13`, keys[0]),
 			fmt.Sprintf(`test_key_value{db="db3",key="%s"} 13`, keys[2]),
@@ -232,9 +225,7 @@ func TestValkeyClusterDatabases(t *testing.T) {
 	// emit a metric with a misleading DB label; a later valid DB must still work.
 	e.options.IsCluster = true
 	e.options.CheckSingleKeys = "db3=" + keys[0] + ",db4=" + keys[0] + ",db0=" + keys[0]
-	server := httptest.NewServer(e)
-	defer server.Close()
-	body := downloadURL(t, server.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	if strings.Contains(body, `db="db4"`) || !strings.Contains(body, fmt.Sprintf(`test_key_value{db="db0",key="%s"} 10`, keys[0])) {
 		t.Fatalf("failed database selection leaked or prevented subsequent reads:\n%s", body)
 	}

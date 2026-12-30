@@ -3,7 +3,6 @@ package exporter
 import (
 	"bytes"
 	"fmt"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -731,10 +730,7 @@ func TestSentinelScrapeAllConfig(t *testing.T) {
 			},
 		)
 
-		ts := httptest.NewServer(e)
-		defer ts.Close()
-
-		body := downloadURL(t, ts.URL+"/metrics")
+		body := scrapeMetrics(t, e)
 		for _, want := range []string{
 			"sentinel_config_key_value",
 			"sentinel_config_value",

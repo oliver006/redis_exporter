@@ -1,7 +1,6 @@
 package exporter
 
 import (
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -54,10 +53,8 @@ func TestLuaScript(t *testing.T) {
 					LuaScript:         map[string][]byte{"test.lua": []byte(tst.Script)},
 					LuaScriptReadOnly: tst.LuaScriptReadOnly,
 				})
-			ts := httptest.NewServer(e)
-			defer ts.Close()
 
-			body := downloadURL(t, ts.URL+"/metrics")
+			body := scrapeMetrics(t, e)
 
 			for _, want := range tst.Wants {
 				if !strings.Contains(body, want) {
@@ -77,10 +74,8 @@ func TestLuaScriptErrorDoesNotSkipOtherScripts(t *testing.T) {
 			"c.lua": []byte(`return redis.error_reply("ERR last script failed")`),
 		},
 	})
-	ts := httptest.NewServer(e)
-	defer ts.Close()
 
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	for _, want := range []string{
 		`test_exporter_last_scrape_error{err="ERR first script failed"} 1`,
 		`test_script_result{filename="a.lua"} 0`,

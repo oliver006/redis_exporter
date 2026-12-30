@@ -1,7 +1,6 @@
 package exporter
 
 import (
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -14,10 +13,8 @@ func TestScriptingEngineMetrics(t *testing.T) {
 	}
 
 	e := getTestExporterWithAddr(addr)
-	ts := httptest.NewServer(e)
-	defer ts.Close()
 
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	for _, metric := range []string{
 		"test_scripting_engines_count",
 		"test_scripting_engines_memory_used_bytes",
