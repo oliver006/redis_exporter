@@ -42,10 +42,7 @@ func TestCreateClientTLSConfig(t *testing.T) {
 			CaCertFile: "/nonexisting/file"}, false, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			e, err := NewRedisExporter("", test.options)
-			if err != nil {
-				t.Fatalf("NewRedisExporter() err: %s", err)
-			}
+			e := newTestExporter(t, "", test.options)
 
 			tlsConfig, err := e.CreateClientTLSConfig()
 			if test.expectSuccess && err != nil {
@@ -77,13 +74,10 @@ func TestTLSServerNameSentInClientHello(t *testing.T) {
 	server.StartTLS()
 	defer server.Close()
 
-	e, err := NewRedisExporter("rediss://"+server.Listener.Addr().String(), Options{
+	e := newTestExporter(t, "rediss://"+server.Listener.Addr().String(), Options{
 		TLSServerName:       "redis.example.test",
 		SkipTLSVerification: true,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	c, err := e.connectToRedis()
 	if err != nil {
 		t.Fatal(err)
@@ -93,10 +87,7 @@ func TestTLSServerNameSentInClientHello(t *testing.T) {
 
 func redisTLSFixtureByIP(t *testing.T) (string, Options) {
 	t.Helper()
-	uri := os.Getenv("TEST_REDIS7_TLS_URI")
-	if uri == "" {
-		t.Skip("TEST_REDIS7_TLS_URI is not set")
-	}
+	uri := requireTestURI(t, "TEST_REDIS7_TLS_URI")
 	// The test certificate is valid for localhost only. Connecting by IP
 	// therefore requires an explicit TLS server name.
 	return strings.Replace(uri, "://localhost:", "://127.0.0.1:", 1), Options{
@@ -111,20 +102,14 @@ func redisTLSFixtureByIP(t *testing.T) (string, Options) {
 func TestTLSServerNameAllowsVerifiedMetricsScrapeByIP(t *testing.T) {
 	uri, opts := redisTLSFixtureByIP(t)
 	opts.TLSServerName = "localhost"
-	e, err := NewRedisExporter(uri, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	e := newTestExporter(t, uri, opts)
 	requireConnectionTestScrape(t, e, "1", `test_exporter_last_scrape_error{err=""} 0`)
 }
 
 func TestTLSServerNameScrapeEndpointOverride(t *testing.T) {
 	uri, opts := redisTLSFixtureByIP(t)
 	opts.TLSServerName = "wrong.redis.example.test"
-	e, err := NewRedisExporter("", opts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	e := newTestExporter(t, "", opts)
 	ts := httptest.NewServer(e)
 	defer ts.Close()
 
@@ -142,10 +127,7 @@ func TestTLSServerNameScrapeEndpointOverride(t *testing.T) {
 
 func TestVerifiedIPTargetFailsWithoutTLSServerName(t *testing.T) {
 	uri, opts := redisTLSFixtureByIP(t)
-	e, err := NewRedisExporter(uri, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	e := newTestExporter(t, uri, opts)
 	c, err := e.connectToRedis()
 	if err == nil {
 		c.Close()
@@ -160,19 +142,13 @@ func TestVerifiedIPTargetFailsWithoutTLSServerName(t *testing.T) {
 func TestRedisAndValkeyTLSSchemes(t *testing.T) {
 	for _, env := range []string{"TEST_REDIS7_TLS_URI", "TEST_VALKEY9_TLS_URI"} {
 		t.Run(env, func(t *testing.T) {
-			uri := os.Getenv(env)
-			if uri == "" {
-				t.Skipf("%s is not set", env)
-			}
-			e, err := NewRedisExporter(uri, Options{
+			uri := requireTestURI(t, env)
+			e := newTestExporter(t, uri, Options{
 				Namespace:           "test",
 				SkipTLSVerification: true,
 				ClientCertFile:      "../contrib/tls/redis.crt",
 				ClientKeyFile:       "../contrib/tls/redis.key",
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
 			requireConnectionTestPing(t, e)
 			requireConnectionTestScrape(t, e, "1", `test_exporter_last_scrape_error{err=""} 0`)
 		})
@@ -180,13 +156,10 @@ func TestRedisAndValkeyTLSSchemes(t *testing.T) {
 }
 
 func TestCreateServerTLSConfig(t *testing.T) {
-	e, err := NewRedisExporter("", Options{Namespace: "test"})
-	if err != nil {
-		t.Fatalf("NewRedisExporter() err: %s", err)
-	}
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 
 	// positive tests
-	_, err = e.CreateServerTLSConfig("../contrib/tls/redis.crt", "../contrib/tls/redis.key", "", "TLS1.1")
+	_, err := e.CreateServerTLSConfig("../contrib/tls/redis.crt", "../contrib/tls/redis.key", "", "TLS1.1")
 	if err != nil {
 		t.Errorf("CreateServerTLSConfig() err: %s", err)
 	}
@@ -215,10 +188,7 @@ func TestCreateServerTLSConfig(t *testing.T) {
 }
 
 func TestCreateServerTLSConfigMinVersionWithClientCA(t *testing.T) {
-	e, err := NewRedisExporter("", Options{Namespace: "test"})
-	if err != nil {
-		t.Fatalf("NewRedisExporter() err: %s", err)
-	}
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 
 	for _, tst := range []struct {
 		minVersionString string
@@ -287,10 +257,7 @@ func TestLoadCAFileWithoutCertificates(t *testing.T) {
 		t.Fatalf("LoadCAFile() err = %v, want a no PEM certificates error", err)
 	}
 
-	e, err := NewRedisExporter("", Options{CaCertFile: caFile})
-	if err != nil {
-		t.Fatalf("NewRedisExporter() err: %s", err)
-	}
+	e := newTestExporter(t, "", Options{CaCertFile: caFile})
 	if _, err := e.CreateClientTLSConfig(); err == nil {
 		t.Fatalf("CreateClientTLSConfig() succeeded with a CA file that has no certificates")
 	}

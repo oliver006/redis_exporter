@@ -3,7 +3,6 @@ package exporter
 import (
 	"fmt"
 	"net/url"
-	"os"
 	"reflect"
 	"sort"
 	"strings"
@@ -22,16 +21,14 @@ const (
 )
 
 func TestKeyValuesAndSizes(t *testing.T) {
-	e, _ := NewRedisExporter(
-		os.Getenv("TEST_REDIS_URI"),
-		Options{
-			Namespace:       "test",
-			CheckSingleKeys: dbNumStrFull + "=" + url.QueryEscape(testKeys[0]),
-		},
-	)
+	addr := requireTestURI(t, "TEST_REDIS_URI")
+	e := newTestExporter(t, addr, Options{
+		Namespace:       "test",
+		CheckSingleKeys: dbNumStrFull + "=" + url.QueryEscape(testKeys[0]),
+	})
 
-	setupTestKeys(t, os.Getenv("TEST_REDIS_URI"))
-	defer deleteTestKeys(t, os.Getenv("TEST_REDIS_URI"))
+	setupTestKeys(t, addr)
+	defer deleteTestKeys(t, addr)
 
 	body := scrapeMetrics(t, e)
 	for _, want := range []string{
@@ -46,18 +43,16 @@ func TestKeyValuesAndSizes(t *testing.T) {
 }
 
 func TestKeyValuesAsLabel(t *testing.T) {
-	setupTestKeys(t, os.Getenv("TEST_REDIS_URI"))
-	defer deleteTestKeys(t, os.Getenv("TEST_REDIS_URI"))
+	addr := requireTestURI(t, "TEST_REDIS_URI")
+	setupTestKeys(t, addr)
+	defer deleteTestKeys(t, addr)
 
 	for _, exc := range []bool{true, false} {
-		e, _ := NewRedisExporter(
-			os.Getenv("TEST_REDIS_URI"),
-			Options{
-				Namespace:                 "test",
-				CheckSingleKeys:           dbNumStrFull + "=" + url.QueryEscape(TestKeyNameSingleString),
-				DisableExportingKeyValues: exc,
-			},
-		)
+		e := newTestExporter(t, addr, Options{
+			Namespace:                 "test",
+			CheckSingleKeys:           dbNumStrFull + "=" + url.QueryEscape(TestKeyNameSingleString),
+			DisableExportingKeyValues: exc,
+		})
 
 		body := scrapeMetrics(t, e)
 		for _, match := range []string{
@@ -74,26 +69,20 @@ func TestKeyValuesAsLabel(t *testing.T) {
 }
 
 func TestClusterKeyValuesAndSizes(t *testing.T) {
-	clusterUri := os.Getenv("TEST_VALKEY_CLUSTER_MASTER_URI")
-	if clusterUri == "" {
-		t.Skipf("Skipping TestClusterKeyValuesAndSizes, don't have env var TEST_VALKEY_CLUSTER_MASTER_URI")
-	}
+	clusterUri := requireTestURI(t, "TEST_VALKEY_CLUSTER_MASTER_URI")
 	setupTestKeysCluster(t, clusterUri)
 	defer deleteTestKeysCluster(t, clusterUri)
 
 	for _, disableExportingValues := range []bool{true, false} {
-		e, _ := NewRedisExporter(
-			clusterUri,
-			Options{
-				Namespace: "test", DisableExportingKeyValues: disableExportingValues,
-				// The single-database cluster fixture stores these keys in DB 0.
-				CheckSingleKeys: fmt.Sprintf(
-					"db0=%s,db0=%s",
-					url.QueryEscape(testKeys[0]), url.QueryEscape(TestKeyNameSet),
-				),
-				IsCluster: true,
-			},
-		)
+		e := newTestExporter(t, clusterUri, Options{
+			Namespace: "test", DisableExportingKeyValues: disableExportingValues,
+			// The single-database cluster fixture stores these keys in DB 0.
+			CheckSingleKeys: fmt.Sprintf(
+				"db0=%s,db0=%s",
+				url.QueryEscape(testKeys[0]), url.QueryEscape(TestKeyNameSet),
+			),
+			IsCluster: true,
+		})
 
 		chM := make(chan prometheus.Metric)
 		go func() {
@@ -310,7 +299,7 @@ func TestScanKeys(t *testing.T) {
 		fixtures = append(fixtures, newKeyFixture("SET", key, "Rats!"))
 	}
 
-	addr := os.Getenv("TEST_REDIS_URI")
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	db := dbNumStr
 
 	c, err := redis.DialURL(addr)
@@ -388,20 +377,18 @@ func TestScanKeysWithType(t *testing.T) {
 
 	for _, tst := range []struct {
 		name string
-		addr string
+		env  string
 		want []string
 	}{
-		{"redis", os.Getenv("TEST_REDIS_URI"), streamKeys},
+		{"redis", "TEST_REDIS_URI", streamKeys},
 		// redis 5 has no TYPE option for SCAN, the scan falls back to all key types
-		{"redis5", os.Getenv("TEST_REDIS5_URI"), allKeys},
+		{"redis5", "TEST_REDIS5_URI", allKeys},
 	} {
 		t.Run(tst.name, func(t *testing.T) {
-			if tst.addr == "" {
-				t.Skipf("missing env var, skipping")
-			}
-			c, err := redis.DialURL(tst.addr)
+			addr := requireTestURI(t, tst.env)
+			c, err := redis.DialURL(addr)
 			if err != nil {
-				t.Fatalf("Couldn't connect to %#v: %#v", tst.addr, err)
+				t.Fatalf("Couldn't connect to %#v: %#v", addr, err)
 			}
 			if _, err = c.Do("SELECT", dbNumStr); err != nil {
 				t.Errorf("Couldn't select database %#v", dbNumStr)
@@ -425,7 +412,7 @@ func TestScanKeysWithType(t *testing.T) {
 }
 
 func TestGetKeysFromPatterns(t *testing.T) {
-	addr := os.Getenv("TEST_REDIS_URI")
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	dbMain := dbNumStr
 	dbAlt := altDBNumStr
 	dbInvalid := invalidDBNumStr
@@ -523,14 +510,12 @@ func TestGetKeysFromPatterns(t *testing.T) {
 }
 
 func TestKeySizeList(t *testing.T) {
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	s := dbNumStrFull + "=" + testKeysList[0]
-	e, _ := NewRedisExporter(
-		os.Getenv("TEST_REDIS_URI"),
-		Options{Namespace: "test", CheckSingleKeys: s},
-	)
+	e := newTestExporter(t, addr, Options{Namespace: "test", CheckSingleKeys: s})
 
-	setupTestKeys(t, os.Getenv("TEST_REDIS_URI"))
-	defer deleteTestKeys(t, os.Getenv("TEST_REDIS_URI"))
+	setupTestKeys(t, addr)
+	defer deleteTestKeys(t, addr)
 
 	chM := make(chan prometheus.Metric)
 	go func() {
@@ -551,13 +536,11 @@ func TestKeySizeList(t *testing.T) {
 }
 
 func TestKeyValueInvalidDB(t *testing.T) {
-	e, _ := NewRedisExporter(
-		os.Getenv("TEST_REDIS_URI"),
-		Options{
-			Namespace:       "test",
-			CheckSingleKeys: "999=" + url.QueryEscape(testKeys[0]),
-		},
-	)
+	addr := requireTestURI(t, "TEST_REDIS_URI")
+	e := newTestExporter(t, addr, Options{
+		Namespace:       "test",
+		CheckSingleKeys: "999=" + url.QueryEscape(testKeys[0]),
+	})
 
 	chM := make(chan prometheus.Metric)
 	go func() {
@@ -599,7 +582,7 @@ func TestCheckKeys(t *testing.T) {
 		{"wrong=wrong=1", "", false},
 		{"", "wrong=wrong=2", false},
 	} {
-		_, err := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test", CheckSingleKeys: tst.SingleCheckKey, CheckKeys: tst.CheckKeys})
+		_, err := NewRedisExporter("", Options{Namespace: "test", CheckSingleKeys: tst.SingleCheckKey, CheckKeys: tst.CheckKeys})
 		if tst.ExpectSuccess && err != nil {
 			t.Errorf("Expected success for test: %#v, got err: %s", tst, err)
 			return
@@ -613,8 +596,8 @@ func TestCheckKeys(t *testing.T) {
 }
 
 func TestCheckSingleKeyDefaultsTo0(t *testing.T) {
-	uri := os.Getenv("TEST_REDIS_URI")
-	e, _ := NewRedisExporter(uri, Options{Namespace: "test", CheckSingleKeys: "single"})
+	uri := requireTestURI(t, "TEST_REDIS_URI")
+	e := newTestExporter(t, uri, Options{Namespace: "test", CheckSingleKeys: "single"})
 
 	setupTestKeys(t, uri)
 	defer deleteTestKeys(t, uri)
@@ -626,18 +609,18 @@ func TestCheckSingleKeyDefaultsTo0(t *testing.T) {
 }
 
 func TestCheckKeysMultipleDBs(t *testing.T) {
-	uri := os.Getenv("TEST_REDIS_URI")
-	e, _ := NewRedisExporter(uri,
-		Options{Namespace: "test",
-			CheckSingleKeys: "single," +
-				dbNumStr + "=" + testKeys[0] + "," +
-				dbNumStr + "=" + TestKeyNameSingleString + "," +
-				altDBNumStr + "=" + TestKeysHllName + "," +
-				altDBNumStr + "=" + TestKeyNameSingleString + "," +
-				anotherAltDbNumStr + "=" + testKeys[0],
-			CheckKeys:          dbNumStr + "=" + "test*",
-			CheckKeysBatchSize: 1000,
-		})
+	uri := requireTestURI(t, "TEST_REDIS_URI")
+	e := newTestExporter(t, uri, Options{
+		Namespace: "test",
+		CheckSingleKeys: "single," +
+			dbNumStr + "=" + testKeys[0] + "," +
+			dbNumStr + "=" + TestKeyNameSingleString + "," +
+			altDBNumStr + "=" + TestKeysHllName + "," +
+			altDBNumStr + "=" + TestKeyNameSingleString + "," +
+			anotherAltDbNumStr + "=" + testKeys[0],
+		CheckKeys:          dbNumStr + "=" + "test*",
+		CheckKeysBatchSize: 1000,
+	})
 
 	setupTestKeys(t, uri)
 	defer deleteTestKeys(t, uri)
@@ -668,19 +651,13 @@ func TestCheckKeysMultipleDBs(t *testing.T) {
 }
 
 func TestClusterGetKeyInfo(t *testing.T) {
-	clusterUri := os.Getenv("TEST_VALKEY_CLUSTER_MASTER_URI")
-	if clusterUri == "" {
-		t.Skipf("Skipping TestClusterKeyValuesAndSizes, don't have env var TEST_VALKEY_CLUSTER_MASTER_URI")
-	}
+	clusterUri := requireTestURI(t, "TEST_VALKEY_CLUSTER_MASTER_URI")
 
-	e, _ := NewRedisExporter(
-		clusterUri,
-		Options{
-			Namespace:       "test",
-			CheckSingleKeys: strings.Join(AllTestKeys, ","),
-			IsCluster:       true,
-		},
-	)
+	e := newTestExporter(t, clusterUri, Options{
+		Namespace:       "test",
+		CheckSingleKeys: strings.Join(AllTestKeys, ","),
+		IsCluster:       true,
+	})
 
 	setupTestKeysCluster(t, clusterUri)
 	defer deleteTestKeysCluster(t, clusterUri)
@@ -697,19 +674,13 @@ func TestClusterGetKeyInfo(t *testing.T) {
 }
 
 func TestRedis88ClusterArrayGetKeyInfo(t *testing.T) {
-	clusterUri := os.Getenv("TEST_REDIS88_CLUSTER_MASTER_URI")
-	if clusterUri == "" {
-		t.Skipf("Skipping TestRedis88ClusterGetKeyInfo, don't have env var TEST_REDIS88_CLUSTER_MASTER_URI")
-	}
+	clusterUri := requireTestURI(t, "TEST_REDIS88_CLUSTER_MASTER_URI")
 
-	e, _ := NewRedisExporter(
-		clusterUri,
-		Options{
-			Namespace:       "test",
-			CheckSingleKeys: "array_test,events:1",
-			IsCluster:       true,
-		},
-	)
+	e := newTestExporter(t, clusterUri, Options{
+		Namespace:       "test",
+		CheckSingleKeys: "array_test,events:1",
+		IsCluster:       true,
+	})
 
 	fixtures := []keyFixture{
 		{"ARMSET", "array_test", []any{"0", "10", "5", "20", "100", "30"}},
@@ -744,10 +715,7 @@ func TestGetKeyInfoWithMissingKey(t *testing.T) {
 	   and the rest is still expected to be present in the metrics
 	*/
 
-	uri := os.Getenv("TEST_REDIS_URI")
-	if uri == "" {
-		t.Skipf("Skipping TestGetKeyInfoWithMissingKey, don't have env var TEST_REDIS_URI")
-	}
+	uri := requireTestURI(t, "TEST_REDIS_URI")
 
 	keys := []string{dbNumStrFull + "=" + "i-dont-exist"}
 	for idx := range testKeys {
@@ -757,13 +725,10 @@ func TestGetKeyInfoWithMissingKey(t *testing.T) {
 		}
 	}
 
-	e, _ := NewRedisExporter(
-		uri,
-		Options{
-			Namespace:       "test",
-			CheckSingleKeys: strings.Join(keys, ","),
-		},
-	)
+	e := newTestExporter(t, uri, Options{
+		Namespace:       "test",
+		CheckSingleKeys: strings.Join(keys, ","),
+	})
 
 	setupTestKeys(t, uri)
 	defer deleteTestKeys(t, uri)
@@ -784,7 +749,7 @@ func TestGetKeyInfoWithMissingKey(t *testing.T) {
 }
 
 func TestGetKeysCount(t *testing.T) {
-	addr := os.Getenv("TEST_REDIS_URI")
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	db := dbNumStr
 
 	c, err := redis.DialURL(addr)
@@ -838,10 +803,7 @@ func TestGetKeysCount(t *testing.T) {
 }
 
 func TestRedis88ArrayGetKeyInfo(t *testing.T) {
-	addr := os.Getenv("TEST_REDIS88_URI")
-	if addr == "" {
-		t.Skipf("Skipping TestRedis88ArrayGetKeyInfo, don't have env var TEST_REDIS88_URI")
-	}
+	addr := requireTestURI(t, "TEST_REDIS88_URI")
 	db := dbNumStr
 
 	c, err := redis.DialURL(addr)
@@ -864,13 +826,10 @@ func TestRedis88ArrayGetKeyInfo(t *testing.T) {
 		c.Close()
 	}()
 
-	e, _ := NewRedisExporter(
-		addr,
-		Options{
-			Namespace:       "test",
-			CheckSingleKeys: dbNumStr + "=" + "array_test",
-		},
-	)
+	e := newTestExporter(t, addr, Options{
+		Namespace:       "test",
+		CheckSingleKeys: dbNumStr + "=" + "array_test",
+	})
 
 	body := scrapeMetrics(t, e)
 	for _, want := range []string{
@@ -887,7 +846,7 @@ func TestCheckKeysPipelinedTypeError(t *testing.T) {
 		A TYPE error (e.g. NOPERM for a key outside the ACL user's key patterns)
 		must not shift the replies of the keys that follow it.
 	*/
-	e, _ := NewRedisExporter("redis://localhost:6379", Options{Namespace: "test"})
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 
 	noPerm := redis.Error("NOPERM No permissions to access a key")
 	conn := &queuedRedisConn{replies: []redisReply{
@@ -937,7 +896,7 @@ func TestCheckKeysPipelinedSelectError(t *testing.T) {
 		A SELECT error (e.g. a db index out of range) must not leave the replies for
 		that db's keys unread, the next db would read them as its own.
 	*/
-	e, _ := NewRedisExporter("redis://localhost:6379", Options{Namespace: "test"})
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 
 	conn := &queuedRedisConn{replies: []redisReply{
 		{err: redis.Error("ERR DB index is out of range")}, // SELECT 99

@@ -1,7 +1,6 @@
 package exporter
 
 import (
-	"os"
 	"strings"
 	"testing"
 
@@ -12,7 +11,7 @@ import (
 const valkeyInfoTestKey = "redis_exporter_valkey_info_test"
 
 func TestValkeyInfoMetrics(t *testing.T) {
-	e := newValkeyInfoTestExporter(t, "TEST_VALKEY9_URI")
+	e := newTestExporter(t, requireTestURI(t, "TEST_VALKEY9_URI"), Options{Namespace: "test"})
 
 	before := collectValkeyInfoMetrics(t, e, "expired_fields_total")
 	beforeExpired := requireValkeyInfoCounter(t, before, "expired_fields_total")
@@ -63,8 +62,8 @@ func TestValkeyInfoMetrics(t *testing.T) {
 }
 
 func TestValkeyTLSInfoMetrics(t *testing.T) {
-	plain := newValkeyInfoTestExporter(t, "TEST_VALKEY9_URI")
-	tlsExporter := newValkeyInfoTestExporterWithOptions(t, "TEST_VALKEY9_TLS_URI", Options{
+	plain := newTestExporter(t, requireTestURI(t, "TEST_VALKEY9_URI"), Options{Namespace: "test"})
+	tlsExporter := newTestExporter(t, requireTestURI(t, "TEST_VALKEY9_TLS_URI"), Options{
 		Namespace:           "test",
 		SkipTLSVerification: true,
 		ClientCertFile:      "../contrib/tls/redis.crt",
@@ -103,7 +102,7 @@ func TestValkeyTLSInfoMetrics(t *testing.T) {
 }
 
 func TestValkeyReplicaInfoMetrics(t *testing.T) {
-	e := newValkeyInfoTestExporter(t, "TEST_VALKEY9_REPLICA_URI")
+	e := newTestExporter(t, requireTestURI(t, "TEST_VALKEY9_REPLICA_URI"), Options{Namespace: "test"})
 	metrics := collectValkeyInfoMetrics(t, e,
 		"up",
 		"instance_info",
@@ -118,24 +117,6 @@ func TestValkeyReplicaInfoMetrics(t *testing.T) {
 	if peak < size {
 		t.Errorf("replicas_repl_buffer_peak_bytes = %v, smaller than current size %v", peak, size)
 	}
-}
-
-func newValkeyInfoTestExporter(t *testing.T, envName string) *Exporter {
-	return newValkeyInfoTestExporterWithOptions(t, envName, Options{Namespace: "test"})
-}
-
-func newValkeyInfoTestExporterWithOptions(t *testing.T, envName string, options Options) *Exporter {
-	t.Helper()
-	addr := os.Getenv(envName)
-	if addr == "" {
-		t.Skipf("%s not set - skipping", envName)
-	}
-
-	e, err := NewRedisExporter(addr, options)
-	if err != nil {
-		t.Fatalf("NewRedisExporter() err: %s", err)
-	}
-	return e
 }
 
 func expireValkeyHashField(t *testing.T, e *Exporter) {

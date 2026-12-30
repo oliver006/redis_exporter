@@ -3,10 +3,10 @@ package exporter
 import (
 	"fmt"
 	"net"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gomodule/redigo/redis"
 	"github.com/mna/redisc"
@@ -40,11 +40,8 @@ func TestClusterDatabaseCount(t *testing.T) {
 }
 
 func TestValkeyClusterDatabases(t *testing.T) {
-	uri := os.Getenv("TEST_VALKEY_CLUSTER_DATABASES_URI")
-	if uri == "" {
-		t.Skip("TEST_VALKEY_CLUSTER_DATABASES_URI is not set")
-	}
-	e := connectionTestExporter(t, uri)
+	uri := requireTestURI(t, "TEST_VALKEY_CLUSTER_DATABASES_URI")
+	e := newTestExporter(t, uri, Options{Namespace: "test", ConnectionTimeouts: time.Second})
 	local, err := e.connectToRedis()
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +88,7 @@ func TestValkeyClusterDatabases(t *testing.T) {
 	}
 	for _, configCommand := range []string{"CONFIG", "-"} {
 		t.Run(configCommand, func(t *testing.T) {
-			exporter, err := NewRedisExporter(uri, Options{
+			exporter := newTestExporter(t, uri, Options{
 				Namespace: "test", IsCluster: true, ConfigCommandName: configCommand,
 				CheckSingleKeys: strings.Join(checks, ","), CheckSingleStreams: strings.Join(streams, ","),
 				CountKeys:      "db0=cluster-db-test:*,db3=cluster-db-test:*",
@@ -99,9 +96,6 @@ func TestValkeyClusterDatabases(t *testing.T) {
 				InclMetricsForEmptyDatabases: true,
 				LuaScript:                    map[string][]byte{"db.lua": []byte(fmt.Sprintf(`return {"value", redis.call("GET", %q)}`, keys[0]))},
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
 			body := scrapeMetrics(t, exporter)
 			for _, db := range []int{0, 3} {
 				for _, key := range keys {
@@ -134,15 +128,12 @@ func TestValkeyClusterDatabases(t *testing.T) {
 		})
 	}
 	t.Run("node-local-patterns", func(t *testing.T) {
-		exporter, err := NewRedisExporter(uri, Options{
+		exporter := newTestExporter(t, uri, Options{
 			Namespace: "test", IsCluster: true, CheckKeysBatchSize: 1,
 			// End key reads on a remote shard before stream-pattern scans.
 			CheckKeys:    "db0=cluster-db-test:*:key,db3=cluster-db-test:*:key,db3=" + keys[2],
 			CheckStreams: "db0=cluster-db-test:*,db3=cluster-db-test:*",
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
 		body := scrapeMetrics(t, exporter)
 		for _, db := range []int{0, 3} {
 			if want := fmt.Sprintf(`test_key_value{db="db%d",key="%s"} %d`, db, keys[0], db+10); !strings.Contains(body, want+"\n") {
@@ -179,15 +170,12 @@ func TestValkeyClusterDatabases(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		exporter, err := NewRedisExporter(uri, Options{
+		exporter := newTestExporter(t, uri, Options{
 			Namespace: "test", IsCluster: true, User: "cluster-db-test", Password: "test-password",
 			CheckSingleKeys:    "db3=" + keys[0] + ",db0=" + keys[0] + ",db3=" + keys[2],
 			CheckSingleStreams: "db3=" + keys[2] + ":stream",
 			CheckKeyGroups:     `^(cluster%-db%-test):`, MaxDistinctKeyGroups: 10, CheckKeysBatchSize: 10,
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
 		body := scrapeMetrics(t, exporter)
 		for _, want := range []string{
 			fmt.Sprintf(`test_key_value{db="db3",key="%s"} 13`, keys[0]),

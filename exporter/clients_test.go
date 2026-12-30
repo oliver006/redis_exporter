@@ -2,7 +2,6 @@ package exporter
 
 import (
 	"fmt"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -159,7 +158,7 @@ func TestParseClientListString(t *testing.T) {
 }
 
 func TestRedisEightEightClientProcessingMetrics(t *testing.T) {
-	e := getTestExporterWithOptions(t, Options{Namespace: "test", ExportClientList: true})
+	e := newTestExporter(t, "", Options{Namespace: "test", ExportClientList: true})
 	input := "id=15 addr=127.0.0.1:64960 name=worker read-events=42 avg-pipeline-len-sum=12 avg-pipeline-len-cnt=4\n"
 	want := map[string]float64{
 		"connected_client_read_events_total":       42,
@@ -244,10 +243,7 @@ func TestIdleClientMetrics(t *testing.T) {
 	} {
 		for _, exportClientList := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/export-client-list=%t", tt.name, exportClientList), func(t *testing.T) {
-				e, err := NewRedisExporter("", Options{Namespace: "test", ExportClientList: exportClientList, ExportClientIdleThreshold: tt.threshold})
-				if err != nil {
-					t.Fatal(err)
-				}
+				e := newTestExporter(t, "", Options{Namespace: "test", ExportClientList: exportClientList, ExportClientIdleThreshold: tt.threshold})
 				c := &queuedRedisConn{replies: []redisReply{{value: tt.input, err: tt.err}}}
 				ch := make(chan prometheus.Metric, 128)
 				e.extractConnectedClientMetrics(ch, c)
@@ -291,13 +287,14 @@ func TestNegativeClientIdleThreshold(t *testing.T) {
 }
 
 func TestExportClientList(t *testing.T) {
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	for _, opts := range []Options{
 		{Namespace: "test"},
 		{Namespace: "test", ExportClientList: true},
 		{Namespace: "test", ExportClientIdleThreshold: 60},
 		{Namespace: "test", ExportClientList: true, ExportClientIdleThreshold: 60},
 	} {
-		e := getTestExporterWithOptions(t, opts)
+		e := newTestExporter(t, addr, opts)
 
 		chM := make(chan prometheus.Metric)
 		go func() {
@@ -354,12 +351,9 @@ some metrics are only in redis 7 but not yet in valkey 7.2
 like "connected_client_shard_channel_watched_keys"
 */
 func TestExportClientListRedis7(t *testing.T) {
-	redisSevenAddr := os.Getenv("TEST_REDIS7_URI")
-	if redisSevenAddr == "" {
-		t.Skipf("Skipping TestExportClientListRedis7, env var TEST_REDIS7_URI not set")
-	}
+	redisSevenAddr := requireTestURI(t, "TEST_REDIS7_URI")
 
-	e := getTestExporterWithAddrAndOptions(redisSevenAddr, Options{
+	e := newTestExporter(t, redisSevenAddr, Options{
 		Namespace:        "test",
 		ExportClientList: true,
 	})
@@ -397,8 +391,9 @@ func TestExportClientListRedis7(t *testing.T) {
 }
 
 func TestExportClientListInclPort(t *testing.T) {
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	for _, inclPort := range []bool{true, false} {
-		e := getTestExporterWithOptions(t, Options{
+		e := newTestExporter(t, addr, Options{
 			Namespace:             "test",
 			ExportClientList:      true,
 			ExportClientsInclPort: inclPort,

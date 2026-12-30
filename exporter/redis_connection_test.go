@@ -3,22 +3,12 @@ package exporter
 import (
 	"errors"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gomodule/redigo/redis"
 )
-
-func connectionTestExporter(t *testing.T, uri string) *Exporter {
-	t.Helper()
-	e, err := NewRedisExporter(uri, Options{Namespace: "test", ConnectionTimeouts: time.Second})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return e
-}
 
 func requireConnectionTestPing(t *testing.T, e *Exporter) {
 	t.Helper()
@@ -43,31 +33,26 @@ func requireConnectionTestScrape(t *testing.T, e *Exporter, up, scrapeError stri
 }
 
 func TestConnectToRedisUnixSocket(t *testing.T) {
-	uri := os.Getenv("TEST_REDIS_UNIX_URI")
-	if uri == "" {
-		t.Skip("TEST_REDIS_UNIX_URI not set")
-	}
-	e := connectionTestExporter(t, uri)
+	uri := requireTestURI(t, "TEST_REDIS_UNIX_URI")
+	e := newTestExporter(t, uri, Options{Namespace: "test", ConnectionTimeouts: time.Second})
 	requireConnectionTestPing(t, e)
 	requireConnectionTestScrape(t, e, "1", `test_exporter_last_scrape_error{err=""} 0`)
 }
 
 func TestConnectToRedisURLCredentials(t *testing.T) {
-	uri := os.Getenv("TEST_REDIS_CONNECTION_URI")
-	if uri == "" {
-		t.Skip("TEST_REDIS_CONNECTION_URI not set")
-	}
+	uri := requireTestURI(t, "TEST_REDIS_CONNECTION_URI")
 	u, err := url.Parse(uri)
 	if err != nil {
 		t.Fatal(err)
 	}
 
+	opts := Options{Namespace: "test", ConnectionTimeouts: time.Second}
 	// The fixture allows anonymous access, so discarding credentials would succeed.
-	requireConnectionTestPing(t, connectionTestExporter(t, u.String()))
+	requireConnectionTestPing(t, newTestExporter(t, u.String(), opts))
 	u.User = url.UserPassword("exporter", "exporter-password")
-	requireConnectionTestPing(t, connectionTestExporter(t, u.String()))
+	requireConnectionTestPing(t, newTestExporter(t, u.String(), opts))
 	u.User = url.UserPassword("exporter", "wrong-password")
-	e := connectionTestExporter(t, u.String())
+	e := newTestExporter(t, u.String(), opts)
 	c, err := e.connectToRedis()
 	if c != nil {
 		c.Close()
@@ -81,17 +66,15 @@ func TestConnectToRedisURLCredentials(t *testing.T) {
 }
 
 func TestConnectToRedisURLDatabase(t *testing.T) {
-	uri := os.Getenv("TEST_REDIS_CONNECTION_URI")
-	if uri == "" {
-		t.Skip("TEST_REDIS_CONNECTION_URI not set")
-	}
+	uri := requireTestURI(t, "TEST_REDIS_CONNECTION_URI")
 	u, err := url.Parse(uri)
 	if err != nil {
 		t.Fatal(err)
 	}
+	opts := Options{Namespace: "test", ConnectionTimeouts: time.Second}
 	// The fixture has only DB0. A retry that discards /1 would succeed on DB0.
 	u.Path = "/0"
-	requireConnectionTestPing(t, connectionTestExporter(t, u.String()))
+	requireConnectionTestPing(t, newTestExporter(t, u.String(), opts))
 	for _, tst := range []struct {
 		name string
 		path string
@@ -102,7 +85,7 @@ func TestConnectToRedisURLDatabase(t *testing.T) {
 	} {
 		t.Run(tst.name, func(t *testing.T) {
 			u.Path = tst.path
-			e := connectionTestExporter(t, u.String())
+			e := newTestExporter(t, u.String(), opts)
 			c, err := e.connectToRedis()
 			if c != nil {
 				c.Close()
@@ -117,10 +100,7 @@ func TestConnectToRedisURLDatabase(t *testing.T) {
 }
 
 func TestConnectToRedisTLSBadPassword(t *testing.T) {
-	uri := os.Getenv("TEST_VALKEY9_TLS_URI")
-	if uri == "" {
-		t.Skip("TEST_VALKEY9_TLS_URI not set")
-	}
+	uri := requireTestURI(t, "TEST_VALKEY9_TLS_URI")
 	u, err := url.Parse(uri)
 	if err != nil {
 		t.Fatal(err)
@@ -152,10 +132,7 @@ func TestConnectToRedisTLSBadPassword(t *testing.T) {
 				opts.User = "exporter"
 				opts.Password = tst.password
 			}
-			e, err := NewRedisExporter(target.String(), opts)
-			if err != nil {
-				t.Fatal(err)
-			}
+			e := newTestExporter(t, target.String(), opts)
 			if !tst.wantWrongPass {
 				requireConnectionTestPing(t, e)
 				return
@@ -194,7 +171,7 @@ func TestInvalidAddressErrorDoesNotLeakPassword(t *testing.T) {
 		{name: "invalid IP literal", addr: "redis://[s3cret]:6379", want: "invalid redis address: malformed URL"},
 	} {
 		t.Run(tst.name, func(t *testing.T) {
-			e := connectionTestExporter(t, tst.addr)
+			e := newTestExporter(t, tst.addr, Options{Namespace: "test", ConnectionTimeouts: time.Second})
 
 			c, err := e.connectToRedis()
 			if c != nil {

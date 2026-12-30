@@ -65,27 +65,22 @@ var (
 	TestKeyNameHll          = "test-hll"
 )
 
-func getTestExporter(t *testing.T) *Exporter {
-	return getTestExporterWithOptions(t, Options{Namespace: "test"})
-}
-
-func getTestExporterWithOptions(t *testing.T, opt Options) *Exporter {
-	addr := os.Getenv("TEST_REDIS_URI")
-	if addr == "" {
-		t.Skip("missing env var TEST_REDIS_URI")
+func newTestExporter(t *testing.T, addr string, opts Options) *Exporter {
+	t.Helper()
+	e, err := NewRedisExporter(addr, opts)
+	if err != nil {
+		t.Fatalf("NewRedisExporter() failed: %v", err)
 	}
-	e, _ := NewRedisExporter(addr, opt)
 	return e
 }
 
-func getTestExporterWithAddr(addr string) *Exporter {
-	e, _ := NewRedisExporter(addr, Options{Namespace: "test"})
-	return e
-}
-
-func getTestExporterWithAddrAndOptions(addr string, opt Options) *Exporter {
-	e, _ := NewRedisExporter(addr, opt)
-	return e
+func requireTestURI(t *testing.T, env string) string {
+	t.Helper()
+	addr := os.Getenv(env)
+	if addr == "" {
+		t.Skipf("%s is not set", env)
+	}
+	return addr
 }
 
 func setupKeys(t *testing.T, c redis.Conn, dbNum string) error {
@@ -299,7 +294,7 @@ func deleteTestKeys(t *testing.T, addr string) error {
 }
 
 func deleteTestKeysCluster(t *testing.T, addr string) error {
-	e, _ := NewRedisExporter(addr, Options{})
+	e := newTestExporter(t, addr, Options{})
 	c, err := e.connectToRedisCluster()
 	if err != nil {
 		t.Errorf("couldn't setup redis CLUSTER, err: %s ", err)
@@ -315,8 +310,9 @@ func deleteTestKeysCluster(t *testing.T, addr string) error {
 }
 
 func TestIncludeSystemMemoryMetric(t *testing.T) {
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	for _, inc := range []bool{false, true} {
-		e, _ := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test", InclSystemMetrics: inc})
+		e := newTestExporter(t, addr, Options{Namespace: "test", InclSystemMetrics: inc})
 
 		body := scrapeMetrics(t, e)
 		if inc && !strings.Contains(body, "total_system_memory_bytes") {
@@ -328,7 +324,7 @@ func TestIncludeSystemMemoryMetric(t *testing.T) {
 }
 
 func TestDescribeEmitsMappedMetricsOnce(t *testing.T) {
-	e := getTestExporterWithOptions(t, Options{Namespace: "test"})
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 	ch := make(chan *prometheus.Desc, 1000)
 	e.Describe(ch)
 	close(ch)
@@ -383,8 +379,9 @@ func TestParseConfigArrayValues(t *testing.T) {
 }
 
 func TestIncludeConfigMetrics(t *testing.T) {
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	for _, inc := range []bool{false, true} {
-		e, _ := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test", InclConfigMetrics: inc})
+		e := newTestExporter(t, addr, Options{Namespace: "test", InclConfigMetrics: inc})
 
 		what := `test_config_key_value{key="appendonly",value="no"}`
 
@@ -398,7 +395,9 @@ func TestIncludeConfigMetrics(t *testing.T) {
 }
 
 func TestClientOutputBufferLimitMetrics(t *testing.T) {
-	body := scrapeMetrics(t, getTestExporter(t))
+	addr := requireTestURI(t, "TEST_REDIS_URI")
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
+	body := scrapeMetrics(t, e)
 	for _, class := range []string{
 		`normal`,
 		`pubsub`,
@@ -422,7 +421,8 @@ func TestClientOutputBufferLimitMetrics(t *testing.T) {
 }
 
 func TestConfigReplBacklogSizeMetric(t *testing.T) {
-	e := getTestExporter(t)
+	addr := requireTestURI(t, "TEST_REDIS_URI")
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
 
 	body := scrapeMetrics(t, e)
 
@@ -433,12 +433,13 @@ func TestConfigReplBacklogSizeMetric(t *testing.T) {
 }
 
 func TestExcludeConfigMetricsViaCONFIGCommand(t *testing.T) {
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	for _, inc := range []bool{false, true} {
-		e, _ := NewRedisExporter(os.Getenv("TEST_REDIS_URI"),
-			Options{
-				Namespace:         "test",
-				ConfigCommandName: "-",
-				InclConfigMetrics: inc})
+		e := newTestExporter(t, addr, Options{
+			Namespace:         "test",
+			ConfigCommandName: "-",
+			InclConfigMetrics: inc,
+		})
 
 		what := `test_config_key_value{key="appendonly",value="no"}`
 
@@ -450,7 +451,7 @@ func TestExcludeConfigMetricsViaCONFIGCommand(t *testing.T) {
 }
 
 func TestNonExistingHost(t *testing.T) {
-	e, _ := NewRedisExporter("unix:///tmp/doesnt.exist", Options{Namespace: "test"})
+	e := newTestExporter(t, "unix:///tmp/doesnt.exist", Options{Namespace: "test"})
 
 	chM := make(chan prometheus.Metric)
 	go func() {
@@ -490,17 +491,18 @@ func TestNonExistingHost(t *testing.T) {
 }
 
 func TestKeysReset(t *testing.T) {
-	e, _ := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test", CheckSingleKeys: dbNumStrFull + "=" + testKeys[0]})
+	addr := requireTestURI(t, "TEST_REDIS_URI")
+	e := newTestExporter(t, addr, Options{Namespace: "test", CheckSingleKeys: dbNumStrFull + "=" + testKeys[0]})
 
-	setupTestKeys(t, os.Getenv("TEST_REDIS_URI"))
-	defer deleteTestKeys(t, os.Getenv("TEST_REDIS_URI"))
+	setupTestKeys(t, addr)
+	defer deleteTestKeys(t, addr)
 
 	body := scrapeMetrics(t, e)
 	if !strings.Contains(body, testKeys[0]) {
 		t.Errorf("Did not find key %q\n%s", testKeys[0], body)
 	}
 
-	deleteTestKeys(t, os.Getenv("TEST_REDIS_URI"))
+	deleteTestKeys(t, addr)
 
 	body = scrapeMetrics(t, e)
 	if !strings.Contains(body, testKeys[0]) {
@@ -509,12 +511,10 @@ func TestKeysReset(t *testing.T) {
 }
 
 func TestRedisMetricsOnly(t *testing.T) {
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	for _, inc := range []bool{false, true} {
 		r := prometheus.NewRegistry()
-		e, err := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test", Registry: r, RedisMetricsOnly: inc})
-		if err != nil {
-			t.Fatalf(`error when creating exporter with registry: %s`, err)
-		}
+		e := newTestExporter(t, addr, Options{Namespace: "test", Registry: r, RedisMetricsOnly: inc})
 
 		body := scrapeMetrics(t, e)
 		if inc && strings.Contains(body, "exporter_build_info") {
@@ -526,12 +526,10 @@ func TestRedisMetricsOnly(t *testing.T) {
 }
 
 func TestRedisAppendInstanceRoleLabel(t *testing.T) {
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	for _, inc := range []bool{false, true} {
 		r := prometheus.NewRegistry()
-		e, err := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test", Registry: r, AppendInstanceRoleLabel: inc})
-		if err != nil {
-			t.Fatalf(`error when creating exporter with registry: %s`, err)
-		}
+		e := newTestExporter(t, addr, Options{Namespace: "test", Registry: r, AppendInstanceRoleLabel: inc})
 
 		body := scrapeMetrics(t, e)
 		if inc && !strings.Contains(body, "instance_role") {
@@ -545,11 +543,12 @@ func TestRedisAppendInstanceRoleLabel(t *testing.T) {
 }
 
 func TestConnectionDurations(t *testing.T) {
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	metric1 := "exporter_last_scrape_ping_time_seconds"
 	metric2 := "exporter_last_scrape_connect_time_seconds"
 
 	for _, inclPing := range []bool{false, true} {
-		e, _ := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test", PingOnConnect: inclPing})
+		e := newTestExporter(t, addr, Options{Namespace: "test", PingOnConnect: inclPing})
 
 		body := scrapeMetrics(t, e)
 		if inclPing && !strings.Contains(body, metric1) {
@@ -566,14 +565,11 @@ func TestConnectionDurations(t *testing.T) {
 }
 
 func TestKeyDbMetrics(t *testing.T) {
-	if os.Getenv("TEST_KEYDB01_URI") == "" {
-		t.Skipf("Skipping due to missing TEST_KEYDB01_URI")
-	}
+	addr := requireTestURI(t, "TEST_KEYDB01_URI")
+	setupTestKeys(t, addr)
+	defer deleteTestKeys(t, addr)
 
-	setupTestKeys(t, os.Getenv("TEST_KEYDB01_URI"))
-	defer deleteTestKeys(t, os.Getenv("TEST_KEYDB01_URI"))
-
-	e := getTestExporterWithAddr(os.Getenv("TEST_KEYDB01_URI"))
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
 	body := scrapeMetrics(t, e)
 	for _, want := range []string{
 		`test_db_keys_cached`,
@@ -994,7 +990,7 @@ cluster_enabled:0
 db0:keys=25472026,expires=24849338,avg_ttl=672182855,subexpiry=0
 db1:keys=18,expires=13,avg_ttl=145372776312,subexpiry=0
 `
-	e, _ := NewRedisExporter("unix:///tmp/doesnt.matter", Options{Namespace: "test"})
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 
 	chM := make(chan prometheus.Metric)
 	go func() {

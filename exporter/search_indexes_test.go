@@ -3,7 +3,6 @@ package exporter
 import (
 	"maps"
 	"math"
-	"os"
 	"strings"
 	"testing"
 
@@ -30,11 +29,8 @@ func setupSearchIndex(t *testing.T, addr string) error {
 }
 
 func TestExtractSearchIndexesMetrics(t *testing.T) {
-	testRedis8URI := os.Getenv("TEST_REDIS8_URI")
-	testValkey9BundleURI := os.Getenv("TEST_VALKEY9_BUNDLE_URI")
-	if testRedis8URI == "" || testValkey9BundleURI == "" {
-		t.Skipf("TEST_REDIS8_URI or TEST_VALKEY9_BUNDLE_URI aren't set - skipping")
-	}
+	testRedis8URI := requireTestURI(t, "TEST_REDIS8_URI")
+	testValkey9BundleURI := requireTestURI(t, "TEST_VALKEY9_BUNDLE_URI")
 	if err := setupSearchIndex(t, testRedis8URI); err != nil {
 		t.Fatalf("couldn't create search index in TEST_REDIS8_URI (%s), err: %s ", testRedis8URI, err)
 	}
@@ -54,7 +50,7 @@ func TestExtractSearchIndexesMetrics(t *testing.T) {
 	}
 
 	for _, tst := range tsts {
-		e, _ := NewRedisExporter(tst.addr, Options{Namespace: "test", InclSearchIndexesMetrics: tst.inclSearchIndexesMetrics})
+		e := newTestExporter(t, tst.addr, Options{Namespace: "test", InclSearchIndexesMetrics: tst.inclSearchIndexesMetrics})
 
 		chM := make(chan prometheus.Metric)
 		go func() {
@@ -144,10 +140,7 @@ func TestExtractSearchIndexesMetricsNaNAverages(t *testing.T) {
 	*/
 	for _, nan := range []string{"-nan", "nan"} {
 		t.Run(nan, func(t *testing.T) {
-			e, err := NewRedisExporter("", Options{Namespace: "test", InclSearchIndexesMetrics: true})
-			if err != nil {
-				t.Fatalf("NewRedisExporter() err: %s", err)
-			}
+			e := newTestExporter(t, "", Options{Namespace: "test", InclSearchIndexesMetrics: true})
 
 			conn := &queuedRedisConn{replies: []redisReply{
 				{value: []any{[]byte("empty_idx")}}, // FT._LIST
@@ -215,10 +208,7 @@ func TestExtractSearchIndexesMetricsSkipsFailingIndex(t *testing.T) {
 		FT._LIST of valkey-search returns all indexes, but FT.INFO fails for those
 		with key prefixes that the user isn't allowed to read.
 	*/
-	e, err := NewRedisExporter("", Options{Namespace: "test", InclSearchIndexesMetrics: true})
-	if err != nil {
-		t.Fatalf("NewRedisExporter() err: %s", err)
-	}
+	e := newTestExporter(t, "", Options{Namespace: "test", InclSearchIndexesMetrics: true})
 
 	conn := &queuedRedisConn{replies: []redisReply{
 		{value: []any{[]byte("idx_1"), []byte("idx_denied"), []byte("idx_2")}}, // FT._LIST

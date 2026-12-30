@@ -1,12 +1,12 @@
 package exporter
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
 
 func TestLuaScript(t *testing.T) {
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	for _, tst := range []struct {
 		Name              string
 		Script            string
@@ -46,13 +46,11 @@ func TestLuaScript(t *testing.T) {
 		},
 	} {
 		t.Run(tst.Name, func(t *testing.T) {
-			e, _ := NewRedisExporter(
-				os.Getenv("TEST_REDIS_URI"),
-				Options{
-					Namespace:         "test",
-					LuaScript:         map[string][]byte{"test.lua": []byte(tst.Script)},
-					LuaScriptReadOnly: tst.LuaScriptReadOnly,
-				})
+			e := newTestExporter(t, addr, Options{
+				Namespace:         "test",
+				LuaScript:         map[string][]byte{"test.lua": []byte(tst.Script)},
+				LuaScriptReadOnly: tst.LuaScriptReadOnly,
+			})
 
 			body := scrapeMetrics(t, e)
 
@@ -66,7 +64,8 @@ func TestLuaScript(t *testing.T) {
 }
 
 func TestLuaScriptErrorDoesNotSkipOtherScripts(t *testing.T) {
-	e := getTestExporterWithOptions(t, Options{
+	addr := requireTestURI(t, "TEST_REDIS_URI")
+	e := newTestExporter(t, addr, Options{
 		Namespace: "test",
 		LuaScript: map[string][]byte{
 			"a.lua": []byte(`return redis.error_reply("ERR first script failed")`),

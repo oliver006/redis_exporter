@@ -1,18 +1,14 @@
 package exporter
 
 import (
-	"os"
 	"slices"
 	"testing"
 )
 
 func TestNodesGetClusterNodes(t *testing.T) {
-	host := os.Getenv("TEST_VALKEY_CLUSTER_MASTER_URI")
-	if host == "" {
-		t.Skipf("TEST_VALKEY_CLUSTER_MASTER_URI not set - skipping")
-	}
+	host := requireTestURI(t, "TEST_VALKEY_CLUSTER_MASTER_URI")
 
-	e, _ := NewRedisExporter(host, Options{})
+	e := newTestExporter(t, host, Options{})
 	c, err := e.connectToRedisCluster()
 	if err != nil {
 		t.Fatalf("connectToRedisCluster() err: %s", err)

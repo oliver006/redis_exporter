@@ -3,7 +3,6 @@ package exporter
 import (
 	"bytes"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 
@@ -16,14 +15,11 @@ import (
 func collectSentinelConfigKeyValues(t *testing.T, redact bool) []*dto.Metric {
 	t.Helper()
 
-	e, err := NewRedisExporter("", Options{
+	e := newTestExporter(t, "", Options{
 		Namespace:           "test",
 		InclConfigMetrics:   true,
 		RedactConfigMetrics: redact,
 	})
-	if err != nil {
-		t.Fatalf("NewRedisExporter: %v", err)
-	}
 
 	ch := make(chan prometheus.Metric, 8)
 	config := []any{
@@ -131,14 +127,8 @@ func TestSentinelConfigDebugLogDoesNotContainValues(t *testing.T) {
 }
 
 func TestSentinelExtractInfoMetrics(t *testing.T) {
-	if os.Getenv("TEST_VALKEY_SENTINEL_URI") == "" {
-		t.Skipf("TEST_VALKEY_SENTINEL_URI not set - skipping")
-	}
-	addr := os.Getenv("TEST_VALKEY_SENTINEL_URI")
-	e, _ := NewRedisExporter(
-		addr,
-		Options{Namespace: "test"},
-	)
+	addr := requireTestURI(t, "TEST_VALKEY_SENTINEL_URI")
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
 	c, err := redis.DialURL(addr)
 	if err != nil {
 		t.Fatalf("Couldn't connect to %#v: %#v", addr, err)
@@ -203,10 +193,7 @@ func sentinelTotalErrorReplies(t *testing.T, c redis.Conn) (int64, bool) {
 }
 
 func TestSentinelScrapeDoesNotGenerateErrorReplies(t *testing.T) {
-	addr := os.Getenv("TEST_VALKEY_SENTINEL_URI")
-	if addr == "" {
-		t.Skipf("TEST_VALKEY_SENTINEL_URI not set - skipping")
-	}
+	addr := requireTestURI(t, "TEST_VALKEY_SENTINEL_URI")
 
 	c, err := redis.DialURL(addr)
 	if err != nil {
@@ -219,7 +206,7 @@ func TestSentinelScrapeDoesNotGenerateErrorReplies(t *testing.T) {
 		t.Skipf("total_error_replies not reported by this Sentinel - skipping")
 	}
 
-	e, _ := NewRedisExporter(addr, Options{Namespace: "test"})
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
 	chM := make(chan prometheus.Metric)
 	go func() {
 		e.Collect(chM)
@@ -269,14 +256,8 @@ func TestSentinelParseSentinelMasterString(t *testing.T) {
 }
 
 func TestSentinelExtractSentinelMetricsForRedis(t *testing.T) {
-	if os.Getenv("TEST_REDIS_URI") == "" {
-		t.Skipf("TEST_REDIS_URI not set - skipping")
-	}
-	addr := os.Getenv("TEST_REDIS_URI")
-	e, _ := NewRedisExporter(
-		addr,
-		Options{Namespace: "test"},
-	)
+	addr := requireTestURI(t, "TEST_REDIS_URI")
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
 	c, err := redis.DialURL(addr)
 	if err != nil {
 		t.Fatalf("Couldn't connect to %#v: %#v", addr, err)
@@ -309,14 +290,8 @@ func TestSentinelExtractSentinelMetricsForRedis(t *testing.T) {
 }
 
 func TestSentinelExtractSentinelMetricsForSentinel(t *testing.T) {
-	if os.Getenv("TEST_VALKEY_SENTINEL_URI") == "" {
-		t.Skipf("TEST_VALKEY_SENTINEL_URI not set - skipping")
-	}
-	addr := os.Getenv("TEST_VALKEY_SENTINEL_URI")
-	e, _ := NewRedisExporter(
-		addr,
-		Options{Namespace: "test"},
-	)
+	addr := requireTestURI(t, "TEST_VALKEY_SENTINEL_URI")
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
 	c, err := redis.DialURL(addr)
 	if err != nil {
 		t.Fatalf("Couldn't connect to %#v: %#v", addr, err)
@@ -375,14 +350,7 @@ type sentinelSentinelsData struct {
 }
 
 func TestSentinelProcessSentinels(t *testing.T) {
-	if os.Getenv("TEST_VALKEY_SENTINEL_URI") == "" {
-		t.Skipf("TEST_VALKEY_SENTINEL_URI not set - skipping")
-	}
-	addr := os.Getenv("TEST_VALKEY_SENTINEL_URI")
-	e, _ := NewRedisExporter(
-		addr,
-		Options{Namespace: "test", InclSentinelPeerInfo: true},
-	)
+	e := newTestExporter(t, "", Options{Namespace: "test", InclSentinelPeerInfo: true})
 
 	oneOkSentinelExpectedMetricValue := map[string]int{
 		"sentinel_master_ok_sentinels": 1,
@@ -458,10 +426,7 @@ type sentinelSlavesData struct {
 
 // TestSentinelPeerInfoMetric verifies sentinel_peer_info is emitted with correct labels (no live Sentinel required).
 func TestSentinelPeerInfoMetric(t *testing.T) {
-	e, err := NewRedisExporter("redis://localhost:26379", Options{Namespace: "test", InclSentinelPeerInfo: true})
-	if err != nil {
-		t.Fatalf("NewRedisExporter: %v", err)
-	}
+	e := newTestExporter(t, "", Options{Namespace: "test", InclSentinelPeerInfo: true})
 	// One peer with all labels; one peer with missing "flags" (tests safe map access).
 	sentinelDetails := []any{
 		[]any{
@@ -528,10 +493,7 @@ func TestSentinelPeerInfoMetric(t *testing.T) {
 }
 
 func TestInclSentinelPeerInfoDisabled(t *testing.T) {
-	e, err := NewRedisExporter("redis://localhost:26379", Options{Namespace: "test"})
-	if err != nil {
-		t.Fatalf("NewRedisExporter: %v", err)
-	}
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 	sentinelDetails := []any{
 		[]any{
 			[]byte("name"), []byte("peer-a"),
@@ -565,10 +527,7 @@ func TestInclSentinelPeerInfoDisabled(t *testing.T) {
 }
 
 func TestSentinelProcessSentinelsWithoutLabels(t *testing.T) {
-	e, err := NewRedisExporter("redis://localhost:26379", Options{Namespace: "test", InclSentinelPeerInfo: true})
-	if err != nil {
-		t.Fatalf("NewRedisExporter: %v", err)
-	}
+	e := newTestExporter(t, "", Options{Namespace: "test", InclSentinelPeerInfo: true})
 
 	sentinelDetails := []any{
 		[]any{
@@ -597,10 +556,7 @@ func TestSentinelProcessSentinelsWithoutLabels(t *testing.T) {
 }
 
 func TestSentinelProcessSlavesWithoutLabels(t *testing.T) {
-	e, err := NewRedisExporter("redis://localhost:26379", Options{Namespace: "test"})
-	if err != nil {
-		t.Fatalf("NewRedisExporter: %v", err)
-	}
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 
 	slaveDetails := []any{
 		[]any{
@@ -629,14 +585,7 @@ func TestSentinelProcessSlavesWithoutLabels(t *testing.T) {
 }
 
 func TestSentinelProcessSlaves(t *testing.T) {
-	if os.Getenv("TEST_VALKEY_SENTINEL_URI") == "" {
-		t.Skipf("TEST_VALKEY_SENTINEL_URI not set - skipping")
-	}
-	addr := os.Getenv("TEST_VALKEY_SENTINEL_URI")
-	e, _ := NewRedisExporter(
-		addr,
-		Options{Namespace: "test"},
-	)
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 	zeroOkSlaveExpectedMetricValue := map[string]int{
 		"sentinel_master_ok_slaves": 0,
 	}
@@ -689,14 +638,8 @@ func TestSentinelProcessSlaves(t *testing.T) {
 }
 
 func TestSentinelScrapeRedisHostSentinelPath(t *testing.T) {
-	if os.Getenv("TEST_VALKEY_SENTINEL_URI") == "" {
-		t.Skipf("TEST_VALKEY_SENTINEL_URI not set - skipping")
-	}
-	addr := os.Getenv("TEST_VALKEY_SENTINEL_URI")
-	e, _ := NewRedisExporter(
-		addr,
-		Options{Namespace: "test"},
-	)
+	addr := requireTestURI(t, "TEST_VALKEY_SENTINEL_URI")
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
 
 	chM := make(chan prometheus.Metric, 1000)
 	go func() {
@@ -718,17 +661,12 @@ func TestSentinelScrapeRedisHostSentinelPath(t *testing.T) {
 }
 
 func TestSentinelScrapeAllConfig(t *testing.T) {
-	if os.Getenv("TEST_VALKEY_SENTINEL_URI") == "" {
-		t.Skipf("TEST_VALKEY_SENTINEL_URI not set - skipping")
-	}
-	addr := os.Getenv("TEST_VALKEY_SENTINEL_URI")
+	addr := requireTestURI(t, "TEST_VALKEY_SENTINEL_URI")
 	for _, inc := range []bool{false, true} {
-		e, _ := NewRedisExporter(
-			addr,
-			Options{Namespace: "test",
-				InclConfigMetrics: inc,
-			},
-		)
+		e := newTestExporter(t, addr, Options{
+			Namespace:         "test",
+			InclConfigMetrics: inc,
+		})
 
 		body := scrapeMetrics(t, e)
 		for _, want := range []string{
@@ -747,10 +685,7 @@ func TestSentinelScrapeAllConfig(t *testing.T) {
 
 // TestSentinelSlaveMetrics verifies the per-replica metrics built from SENTINEL SLAVES (no live Sentinel required).
 func TestSentinelSlaveMetrics(t *testing.T) {
-	e, err := NewRedisExporter("redis://localhost:26379", Options{Namespace: "test"})
-	if err != nil {
-		t.Fatalf("NewRedisExporter: %v", err)
-	}
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 
 	slaveDetails := []any{
 		// healthy replica

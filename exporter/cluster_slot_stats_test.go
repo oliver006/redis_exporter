@@ -2,7 +2,6 @@ package exporter
 
 import (
 	"fmt"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -130,10 +129,7 @@ func TestExtractClusterSlotStatsMetricsUnsupportedServer(t *testing.T) {
 		{"TEST_VALKEY9_URI", "cluster support disabled"},
 	} {
 		t.Run(tc.why, func(t *testing.T) {
-			uri := os.Getenv(tc.env)
-			if uri == "" {
-				t.Skipf("%s not set - skipping", tc.env)
-			}
+			uri := requireTestURI(t, tc.env)
 			c, err := redis.DialURL(strings.Replace(uri, "valkey://", "redis://", 1))
 			if err != nil {
 				t.Fatalf("dial %s: %v", uri, err)
@@ -151,10 +147,7 @@ func TestExtractClusterSlotStatsMetricsUnsupportedServer(t *testing.T) {
 }
 
 func TestClusterSlotStatsScrape(t *testing.T) {
-	uri := os.Getenv("TEST_VALKEY_CLUSTER_MASTER_URI")
-	if uri == "" {
-		t.Skipf("TEST_VALKEY_CLUSTER_MASTER_URI not set - skipping")
-	}
+	uri := requireTestURI(t, "TEST_VALKEY_CLUSTER_MASTER_URI")
 	c, err := redis.DialURL(uri)
 	if err != nil {
 		t.Fatalf("dial %s: %v", uri, err)
@@ -207,7 +200,7 @@ func TestClusterSlotStatsScrape(t *testing.T) {
 
 	scrape := func(t *testing.T, incl bool) string {
 		t.Helper()
-		e, _ := NewRedisExporter(uri, Options{Namespace: "test", InclClusterSlotStats: incl})
+		e := newTestExporter(t, uri, Options{Namespace: "test", InclClusterSlotStats: incl})
 		return scrapeMetrics(t, e)
 	}
 

@@ -1,7 +1,6 @@
 package exporter
 
 import (
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -13,7 +12,8 @@ import (
 )
 
 func TestSlowLog(t *testing.T) {
-	e := getTestExporter(t)
+	addr := requireTestURI(t, "TEST_REDIS_URI")
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
 
 	chM := make(chan prometheus.Metric)
 	go func() {
@@ -35,8 +35,8 @@ func TestSlowLog(t *testing.T) {
 		}
 	}
 
-	setupSlowLog(t, os.Getenv("TEST_REDIS_URI"))
-	defer resetSlowLog(t, os.Getenv("TEST_REDIS_URI"))
+	setupSlowLog(t, addr)
+	defer resetSlowLog(t, addr)
 
 	chM = make(chan prometheus.Metric)
 	go func() {
@@ -69,7 +69,7 @@ func TestSlowLog(t *testing.T) {
 		}
 	}
 
-	resetSlowLog(t, os.Getenv("TEST_REDIS_URI"))
+	resetSlowLog(t, addr)
 
 	chM = make(chan prometheus.Metric)
 	go func() {
@@ -94,7 +94,7 @@ func TestSlowLog(t *testing.T) {
 }
 
 func TestSlowLogMalformedEntry(t *testing.T) {
-	e := getTestExporterWithAddr("redis://localhost:6379")
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 	c := &queuedRedisConn{replies: []redisReply{
 		{value: int64(1)},
 		{value: []any{[]byte("not an array")}},
@@ -111,10 +111,7 @@ func TestSlowLogMalformedEntry(t *testing.T) {
 }
 
 func TestExcludeSlowlogAndCommandlogMetrics(t *testing.T) {
-	addr := os.Getenv("TEST_VALKEY9_URI")
-	if addr == "" {
-		t.Skipf("TEST_VALKEY9_URI not set - skipping")
-	}
+	addr := requireTestURI(t, "TEST_VALKEY9_URI")
 
 	slowlogCommands := []string{"slowlog|len", "slowlog|get"}
 	slowlogMetrics := []string{"slowlog_length", "slowlog_last_id", "last_slow_execution_duration_seconds"}
@@ -132,7 +129,7 @@ func TestExcludeSlowlogAndCommandlogMetrics(t *testing.T) {
 		{name: "both excluded", excludeSlowlog: true, excludeCommandlog: true},
 	} {
 		t.Run(tst.name, func(t *testing.T) {
-			e := getTestExporterWithAddrAndOptions(addr, Options{
+			e := newTestExporter(t, addr, Options{
 				Namespace:                "test",
 				ExcludeSlowlogMetrics:    tst.excludeSlowlog,
 				ExcludeCommandlogMetrics: tst.excludeCommandlog,

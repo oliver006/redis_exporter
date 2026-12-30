@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 )
@@ -73,10 +72,6 @@ func TestPasswordMap(t *testing.T) {
 }
 
 func TestHTTPScrapeWithPasswordFile(t *testing.T) {
-	if os.Getenv("TEST_PWD_REDIS_URI") == "" {
-		t.Skipf("Skipping TestHTTPScrapeWithPasswordFile, missing env variables")
-	}
-
 	pwdFile := "../contrib/sample-pwd-file.json"
 	passwordMap, err := LoadPwdFile(pwdFile)
 	if err != nil {
@@ -93,7 +88,7 @@ func TestHTTPScrapeWithPasswordFile(t *testing.T) {
 		useWrongPassword bool
 		wantStatusCode   int
 	}{
-		{name: "scrape-pwd-file", addr: os.Getenv("TEST_PWD_REDIS_URI"), wants: []string{
+		{name: "scrape-pwd-file", addr: requireTestURI(t, "TEST_PWD_REDIS_URI"), wants: []string{
 			"uptime_in_seconds",
 			"test_up 1",
 		}},
@@ -112,7 +107,7 @@ func TestHTTPScrapeWithPasswordFile(t *testing.T) {
 			},
 		}
 		t.Run(tst.name, func(t *testing.T) {
-			e, _ := NewRedisExporter(tst.addr, options)
+			e := newTestExporter(t, tst.addr, options)
 			ts := httptest.NewServer(e)
 
 			u := ts.URL
@@ -153,10 +148,6 @@ func TestHTTPScrapeWithPasswordFile(t *testing.T) {
 }
 
 func TestHTTPScrapeWithUsername(t *testing.T) {
-	if os.Getenv("TEST_USER_PWD_REDIS_URI") == "" {
-		t.Skipf("Skipping TestHTTPScrapeWithPasswordFile, missing env variables")
-	}
-
 	pwdFile := "../contrib/sample-pwd-file.json"
 	passwordMap, err := LoadPwdFile(pwdFile)
 	if err != nil {
@@ -169,7 +160,7 @@ func TestHTTPScrapeWithUsername(t *testing.T) {
 
 	// use provided uri but remove password before sending it over the wire
 	// after all, we want to test the lookup in the password map
-	u, err := url.Parse(os.Getenv("TEST_USER_PWD_REDIS_URI"))
+	u, err := url.Parse(requireTestURI(t, "TEST_USER_PWD_REDIS_URI"))
 	u.User = url.User(u.User.Username())
 	uriWithUser := u.String()
 	uriWithUser = strings.Replace(uriWithUser, fmt.Sprintf(":@%s", u.Host), fmt.Sprintf("@%s", u.Host), 1)
@@ -193,7 +184,7 @@ func TestHTTPScrapeWithUsername(t *testing.T) {
 			PasswordMap: passwordMap,
 		}
 		t.Run(tst.name, func(t *testing.T) {
-			e, _ := NewRedisExporter(tst.addr, options)
+			e := newTestExporter(t, tst.addr, options)
 			ts := httptest.NewServer(e)
 
 			u := ts.URL

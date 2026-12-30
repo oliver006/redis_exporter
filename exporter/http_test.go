@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -18,20 +17,19 @@ import (
 )
 
 func TestHTTPScrapeMetricsEndpoints(t *testing.T) {
-	if os.Getenv("TEST_REDIS_URI") == "" || os.Getenv("TEST_PWD_REDIS_URI") == "" {
-		t.Skipf("Skipping TestHTTPScrapeMetricsEndpoints, missing env vars")
-	}
+	addr := requireTestURI(t, "TEST_REDIS_URI")
+	pwdAddr := requireTestURI(t, "TEST_PWD_REDIS_URI")
 
-	setupTestKeys(t, os.Getenv("TEST_REDIS_URI"))
-	defer deleteTestKeys(t, os.Getenv("TEST_REDIS_URI"))
-	setupTestKeys(t, os.Getenv("TEST_PWD_REDIS_URI"))
-	defer deleteTestKeys(t, os.Getenv("TEST_PWD_REDIS_URI"))
+	setupTestKeys(t, addr)
+	defer deleteTestKeys(t, addr)
+	setupTestKeys(t, pwdAddr)
+	defer deleteTestKeys(t, pwdAddr)
 
 	csk := dbNumStrFull + "=" + url.QueryEscape(testKeys[0]) // check-single-keys
 	css := dbNumStrFull + "=" + TestKeyNameStream            // check-single-streams
 	cntk := dbNumStrFull + "=" + testKeys[0] + "*"           // count-keys
 
-	u, err := url.Parse(os.Getenv("TEST_REDIS_URI"))
+	u, err := url.Parse(addr)
 	if err != nil {
 		t.Fatalf("url.Parse() err: %s", err)
 	}
@@ -76,21 +74,21 @@ func TestHTTPScrapeMetricsEndpoints(t *testing.T) {
 		{name: "ip-addr", addr: testRedisIPAddress, csk: csk, css: css, cntk: cntk},
 		{name: "hostname", addr: testRedisHostname, csk: csk, css: css, cntk: cntk},
 
-		{name: "check-keys", addr: os.Getenv("TEST_REDIS_URI"), ck: csk, cs: css, cntk: cntk},
-		{name: "check-single-keys", addr: os.Getenv("TEST_REDIS_URI"), csk: csk, css: css, cntk: cntk},
+		{name: "check-keys", addr: addr, ck: csk, cs: css, cntk: cntk},
+		{name: "check-single-keys", addr: addr, csk: csk, css: css, cntk: cntk},
 
-		{name: "addr-no-prefix", addr: strings.TrimPrefix(os.Getenv("TEST_REDIS_URI"), "redis://"), csk: csk, css: css, cntk: cntk},
+		{name: "addr-no-prefix", addr: strings.TrimPrefix(addr, "redis://"), csk: csk, css: css, cntk: cntk},
 
-		{name: "scrape-target-no-prefix", pwd: "", scrape: true, target: strings.TrimPrefix(os.Getenv("TEST_REDIS_URI"), "redis://"), ck: csk, cs: css, cntk: cntk},
+		{name: "scrape-target-no-prefix", pwd: "", scrape: true, target: strings.TrimPrefix(addr, "redis://"), ck: csk, cs: css, cntk: cntk},
 		{name: "scrape-broken-target", wantStatusCode: http.StatusBadRequest, scrape: true, target: "://nope"},
-		{name: "scrape-broken-target2", wantStatusCode: http.StatusBadRequest, scrape: true, target: os.Getenv("TEST_REDIS_URI") + "-", csk: csk, css: css, cntk: cntk},
-		{name: "scrape-broken-cs", wantStatusCode: http.StatusBadRequest, scrape: true, target: os.Getenv("TEST_REDIS_URI"), scrapeCs: "1=2=3=4"},
+		{name: "scrape-broken-target2", wantStatusCode: http.StatusBadRequest, scrape: true, target: addr + "-", csk: csk, css: css, cntk: cntk},
+		{name: "scrape-broken-cs", wantStatusCode: http.StatusBadRequest, scrape: true, target: addr, scrapeCs: "1=2=3=4"},
 
-		{name: "scrape-ck", pwd: "", scrape: true, target: os.Getenv("TEST_REDIS_URI"), ck: csk, scrapeCs: css, cntk: cntk},
-		{name: "scrape-csk", pwd: "", scrape: true, target: os.Getenv("TEST_REDIS_URI"), csk: csk, css: css, cntk: cntk},
+		{name: "scrape-ck", pwd: "", scrape: true, target: addr, ck: csk, scrapeCs: css, cntk: cntk},
+		{name: "scrape-csk", pwd: "", scrape: true, target: addr, csk: csk, css: css, cntk: cntk},
 
-		{name: "scrape-pwd-ck", pwd: "redis-password", scrape: true, target: os.Getenv("TEST_PWD_REDIS_URI"), ck: csk, scrapeCs: css, cntk: cntk},
-		{name: "scrape-pwd-csk", pwd: "redis-password", scrape: true, target: os.Getenv("TEST_PWD_REDIS_URI"), csk: csk, scrapeCs: css, cntk: cntk},
+		{name: "scrape-pwd-ck", pwd: "redis-password", scrape: true, target: pwdAddr, ck: csk, scrapeCs: css, cntk: cntk},
+		{name: "scrape-pwd-csk", pwd: "redis-password", scrape: true, target: pwdAddr, csk: csk, scrapeCs: css, cntk: cntk},
 
 		{name: "error-scrape-no-target", wantStatusCode: http.StatusBadRequest, scrape: true, target: ""},
 	} {
@@ -110,7 +108,7 @@ func TestHTTPScrapeMetricsEndpoints(t *testing.T) {
 			options.CountKeys = tst.cntk
 			options.CheckKeysBatchSize = 1000
 
-			e, _ := NewRedisExporter(tst.addr, options)
+			e := newTestExporter(t, tst.addr, options)
 			ts := httptest.NewServer(e)
 
 			u := ts.URL
@@ -203,45 +201,29 @@ func TestHTTPScrapeMetricsEndpoints(t *testing.T) {
 }
 
 func TestSimultaneousMetricsHttpRequests(t *testing.T) {
-	if os.Getenv("TEST_REDIS_URI") == "" ||
-		os.Getenv("TEST_KEYDB01_URI") == "" ||
-		os.Getenv("TEST_KEYDB02_URI") == "" ||
-		os.Getenv("TEST_REDIS5_URI") == "" ||
-		os.Getenv("TEST_REDIS6_URI") == "" ||
-		os.Getenv("TEST_VALKEY_CLUSTER_MASTER_URI") == "" ||
-		os.Getenv("TEST_VALKEY_CLUSTER_SLAVE_URI") == "" ||
-		os.Getenv("TEST_TILE38_URI") == "" ||
-		os.Getenv("TEST_VALKEY9_URI") == "" ||
-		os.Getenv("TEST_VALKEY9_BUNDLE_URI") == "" {
-		t.Skipf("Skipping TestSimultaneousMetricsHttpRequests, missing env vars")
-	}
-
-	setupTestKeys(t, os.Getenv("TEST_REDIS_URI"))
-	defer deleteTestKeys(t, os.Getenv("TEST_REDIS_URI"))
-
-	e, _ := NewRedisExporter("", Options{Namespace: "test", InclSystemMetrics: false})
-	ts := httptest.NewServer(e)
-	defer ts.Close()
-
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	uris := []string{
-		os.Getenv("TEST_REDIS_URI"),
-
-		os.Getenv("TEST_REDIS7_URI"),
-
-		os.Getenv("TEST_VALKEY9_URI"),
-
-		os.Getenv("TEST_KEYDB01_URI"),
-		os.Getenv("TEST_KEYDB02_URI"),
-
-		os.Getenv("TEST_REDIS5_URI"),
-		os.Getenv("TEST_REDIS6_URI"),
-		os.Getenv("TEST_VALKEY9_BUNDLE_URI"),
+		addr,
+		requireTestURI(t, "TEST_REDIS7_URI"),
+		requireTestURI(t, "TEST_VALKEY9_URI"),
+		requireTestURI(t, "TEST_KEYDB01_URI"),
+		requireTestURI(t, "TEST_KEYDB02_URI"),
+		requireTestURI(t, "TEST_REDIS5_URI"),
+		requireTestURI(t, "TEST_REDIS6_URI"),
+		requireTestURI(t, "TEST_VALKEY9_BUNDLE_URI"),
 
 		// Tile38 and cluster targets need to be last so they can be identified below.
-		os.Getenv("TEST_VALKEY_CLUSTER_MASTER_URI"),
-		os.Getenv("TEST_VALKEY_CLUSTER_SLAVE_URI"),
-		os.Getenv("TEST_TILE38_URI"),
+		requireTestURI(t, "TEST_VALKEY_CLUSTER_MASTER_URI"),
+		requireTestURI(t, "TEST_VALKEY_CLUSTER_SLAVE_URI"),
+		requireTestURI(t, "TEST_TILE38_URI"),
 	}
+
+	setupTestKeys(t, addr)
+	defer deleteTestKeys(t, addr)
+
+	e := newTestExporter(t, "", Options{Namespace: "test", InclSystemMetrics: false})
+	ts := httptest.NewServer(e)
+	defer ts.Close()
 
 	t.Logf("uris: %#v", uris)
 
@@ -288,11 +270,7 @@ func TestSimultaneousMetricsHttpRequests(t *testing.T) {
 }
 
 func TestHttpHandlers(t *testing.T) {
-	if os.Getenv("TEST_PWD_REDIS_URI") == "" {
-		t.Skipf("TEST_PWD_REDIS_URI not set - skipping")
-	}
-
-	e, _ := NewRedisExporter(os.Getenv("TEST_PWD_REDIS_URI"), Options{Namespace: "test"})
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 	ts := httptest.NewServer(e)
 	defer ts.Close()
 
@@ -319,10 +297,7 @@ func TestHttpHandlers(t *testing.T) {
 }
 
 func TestDiscoverClusterNodesInvalidAddress(t *testing.T) {
-	e, err := NewRedisExporter("redis://:s3cret/pw@localhost:6379", Options{IsCluster: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	e := newTestExporter(t, "redis://:s3cret/pw@localhost:6379", Options{IsCluster: true})
 	w := httptest.NewRecorder()
 	e.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/discover-cluster-nodes", nil))
 	if w.Code != http.StatusInternalServerError {
@@ -334,11 +309,8 @@ func TestDiscoverClusterNodesInvalidAddress(t *testing.T) {
 }
 
 func TestHttpDiscoverClusterNodesHandlers(t *testing.T) {
-	clusterAddr := os.Getenv("TEST_VALKEY_CLUSTER_MASTER_URI")
-	nonClusterAddr := os.Getenv("TEST_REDIS_URI")
-	if clusterAddr == "" || nonClusterAddr == "" {
-		t.Skipf("TEST_VALKEY_CLUSTER_MASTER_URI or TEST_REDIS_URI not set - skipping")
-	}
+	clusterAddr := requireTestURI(t, "TEST_VALKEY_CLUSTER_MASTER_URI")
+	nonClusterAddr := requireTestURI(t, "TEST_REDIS_URI")
 
 	tests := []struct {
 		addr      string
@@ -389,7 +361,7 @@ func TestHttpDiscoverClusterNodesHandlers(t *testing.T) {
 
 	for _, tst := range tests {
 		t.Run(fmt.Sprintf("addr: %s, isCluster: %v", tst.addr, tst.isCluster), func(t *testing.T) {
-			e, _ := NewRedisExporter(tst.addr, Options{
+			e := newTestExporter(t, tst.addr, Options{
 				Namespace: "test",
 				IsCluster: tst.isCluster,
 			})
@@ -405,11 +377,7 @@ func TestHttpDiscoverClusterNodesHandlers(t *testing.T) {
 }
 
 func TestReloadHandlers(t *testing.T) {
-	if os.Getenv("TEST_PWD_REDIS_URI") == "" {
-		t.Skipf("TEST_PWD_REDIS_URI not set - skipping")
-	}
-
-	eWithPwdfile, _ := NewRedisExporter(os.Getenv("TEST_PWD_REDIS_URI"), Options{Namespace: "test", RedisPwdFile: "../contrib/sample-pwd-file.json"})
+	eWithPwdfile := newTestExporter(t, "", Options{Namespace: "test", RedisPwdFile: "../contrib/sample-pwd-file.json"})
 	ts := httptest.NewServer(eWithPwdfile)
 	defer ts.Close()
 
@@ -431,7 +399,7 @@ func TestReloadHandlers(t *testing.T) {
 		})
 	}
 
-	eWithnoPwdfile, _ := NewRedisExporter(os.Getenv("TEST_PWD_REDIS_URI"), Options{Namespace: "test"})
+	eWithnoPwdfile := newTestExporter(t, "", Options{Namespace: "test"})
 	ts2 := httptest.NewServer(eWithnoPwdfile)
 	defer ts2.Close()
 
@@ -453,7 +421,7 @@ func TestReloadHandlers(t *testing.T) {
 		})
 	}
 
-	eWithMalformedPwdfile, _ := NewRedisExporter(os.Getenv("TEST_PWD_REDIS_URI"), Options{Namespace: "test", RedisPwdFile: "../contrib/sample-pwd-file.json-malformed"})
+	eWithMalformedPwdfile := newTestExporter(t, "", Options{Namespace: "test", RedisPwdFile: "../contrib/sample-pwd-file.json-malformed"})
 	ts3 := httptest.NewServer(eWithMalformedPwdfile)
 	defer ts3.Close()
 
@@ -511,7 +479,7 @@ func TestIsBasicAuthConfigured(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e, _ := NewRedisExporter("", Options{
+			e := newTestExporter(t, "", Options{
 				BasicAuthUsername: tt.username,
 				BasicAuthPassword: tt.password,
 			})
@@ -616,7 +584,7 @@ func TestVerifyBasicAuth(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e, _ := NewRedisExporter("", Options{
+			e := newTestExporter(t, "", Options{
 				BasicAuthUsername:     tt.configUser,
 				BasicAuthPassword:     tt.configPass,
 				BasicAuthHashPassword: tt.configHashPass,
@@ -637,10 +605,7 @@ func TestVerifyBasicAuth(t *testing.T) {
 }
 
 func TestBasicAuth(t *testing.T) {
-	if os.Getenv("TEST_REDIS_URI") == "" {
-		t.Skipf("TEST_REDIS_URI not set - skipping")
-	}
-
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	tests := []struct {
 		name               string
 		username           string
@@ -726,7 +691,7 @@ func TestBasicAuth(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e, _ := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{
+			e := newTestExporter(t, addr, Options{
 				Namespace:             "test",
 				BasicAuthUsername:     tt.configUsername,
 				BasicAuthPassword:     tt.configPassword,
@@ -807,7 +772,7 @@ func downloadURLWithStatusCode(t *testing.T, u string) (int, string) {
 }
 
 func TestScrapeEndpointDisabled(t *testing.T) {
-	e, _ := NewRedisExporter("", Options{
+	e := newTestExporter(t, "", Options{
 		Namespace:             "test",
 		DisableScrapeEndpoint: true,
 	})
@@ -826,7 +791,7 @@ func TestScrapeEndpointDisabled(t *testing.T) {
 }
 
 func TestUnknownPathReturns404(t *testing.T) {
-	e, _ := NewRedisExporter("", Options{
+	e := newTestExporter(t, "", Options{
 		Namespace: "test",
 	})
 	ts := httptest.NewServer(e)

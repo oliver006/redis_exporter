@@ -1,18 +1,14 @@
 package exporter
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
 
 func TestScriptingEngineMetrics(t *testing.T) {
-	addr := os.Getenv("TEST_VALKEY9_URI")
-	if addr == "" {
-		t.Skip("TEST_VALKEY9_URI not set - skipping")
-	}
+	addr := requireTestURI(t, "TEST_VALKEY9_URI")
 
-	e := getTestExporterWithAddr(addr)
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
 
 	body := scrapeMetrics(t, e)
 	for _, metric := range []string{
