@@ -1088,10 +1088,26 @@ func (e *Exporter) scrapeRedisHost(ch chan<- prometheus.Metric) error {
 		e.extractSearchIndexesMetrics(ch, c)
 	}
 
+	scriptConn := c
+	if len(e.options.LuaScript) > 0 && !e.options.IsCluster {
+		// the key checks above can leave "c" on another database, so the scripts
+		// get a new connection that uses the database from the redis address
+		sc, err := e.connectToRedis()
+		if err != nil {
+			log.Errorf("failed to get connection for Lua scripts: %s", err)
+			for filename := range e.options.LuaScript {
+				e.registerConstMetricGauge(ch, "script_result", 0, filename)
+			}
+			return err
+		}
+		defer sc.Close()
+		scriptConn = sc
+	}
+
 	// run all scripts even if one fails, in a stable order so the reported error doesn't change between scrapes
 	var scriptErr error
 	for _, filename := range slices.Sorted(maps.Keys(e.options.LuaScript)) {
-		if err := e.extractLuaScriptMetrics(ch, c, filename, e.options.LuaScript[filename]); err != nil && scriptErr == nil {
+		if err := e.extractLuaScriptMetrics(ch, scriptConn, filename, e.options.LuaScript[filename]); err != nil && scriptErr == nil {
 			scriptErr = err
 		}
 	}

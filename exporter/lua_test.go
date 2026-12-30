@@ -1,9 +1,12 @@
 package exporter
 
 import (
+	"fmt"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -123,6 +126,88 @@ func TestLuaScriptErrorDoesNotSkipOtherScripts(t *testing.T) {
 			if !strings.Contains(body, want) {
 				t.Fatalf("scrape %d: expected %q in body", i, want)
 			}
+		}
+	}
+}
+
+func TestLuaScriptUsesDatabaseFromAddress(t *testing.T) {
+	for _, tst := range []struct {
+		name, path, want string
+	}{
+		{"default database", "", `test_script_values{filename="test.lua",key="db"} 0`},
+		{"database in address", "/2", `test_script_values{filename="test.lua",key="db"} 2`},
+	} {
+		t.Run(tst.name, func(t *testing.T) {
+			addr := startClusterDatabaseServer(t, func(args []string, db *int, _ *bool, _ string) string {
+				switch args[0] {
+				case "INFO":
+					return "$15\r\n# Server\r\nx:1\r\n\r\n"
+				case "SELECT":
+					*db, _ = strconv.Atoi(args[1])
+					return "+OK\r\n"
+				case "EVAL":
+					return fmt.Sprintf("*2\r\n$2\r\ndb\r\n$1\r\n%d\r\n", *db)
+				}
+				return "-ERR unknown command\r\n"
+			})
+
+			e, err := NewRedisExporter("redis://"+addr+tst.path, Options{
+				Namespace:         "test",
+				ConfigCommandName: "-",
+				CheckSingleKeys:   "db1=queue",
+				LuaScript:         map[string][]byte{"test.lua": []byte("script")},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ts := httptest.NewServer(e)
+			defer ts.Close()
+
+			body := downloadURL(t, ts.URL+"/metrics")
+			for _, want := range []string{tst.want, `test_script_result{filename="test.lua"} 1`} {
+				if !strings.Contains(body, want+"\n") {
+					t.Errorf("expected %q in body, got:\n%s", want, body)
+				}
+			}
+		})
+	}
+}
+
+func TestLuaScriptConnectionError(t *testing.T) {
+	var selects atomic.Int32
+	addr := startClusterDatabaseServer(t, func(args []string, _ *int, _ *bool, _ string) string {
+		switch args[0] {
+		case "INFO":
+			return "$15\r\n# Server\r\nx:1\r\n\r\n"
+		case "SELECT":
+			// only the first connection of the scrape succeeds
+			if selects.Add(1) > 1 {
+				return "-ERR max number of clients reached\r\n"
+			}
+			return "+OK\r\n"
+		}
+		return "-ERR unknown command\r\n"
+	})
+
+	e, err := NewRedisExporter("redis://"+addr+"/2", Options{
+		Namespace:         "test",
+		ConfigCommandName: "-",
+		LuaScript:         map[string][]byte{"a.lua": []byte("a"), "b.lua": []byte("b")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(e)
+	defer ts.Close()
+
+	body := downloadURL(t, ts.URL+"/metrics")
+	for _, want := range []string{
+		`test_exporter_last_scrape_error{err="ERR max number of clients reached"} 1`,
+		`test_script_result{filename="a.lua"} 0`,
+		`test_script_result{filename="b.lua"} 0`,
+	} {
+		if !strings.Contains(body, want+"\n") {
+			t.Errorf("expected %q in body, got:\n%s", want, body)
 		}
 	}
 }
