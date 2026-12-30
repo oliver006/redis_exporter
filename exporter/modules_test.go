@@ -2,6 +2,7 @@ package exporter
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -164,5 +165,88 @@ func TestModuleVectorMetrics(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Gather just the INFO MODULES response so we can check the exact series
+// Prometheus receives, including duplicate names and label sets.
+type moduleTestCollector struct {
+	e    *Exporter
+	info string
+}
+
+func (moduleTestCollector) Describe(chan<- *prometheus.Desc) {}
+
+func (c moduleTestCollector) Collect(ch chan<- prometheus.Metric) {
+	conn := &queuedRedisConn{replies: []redisReply{{value: []byte(c.info)}}}
+	c.e.extractModulesMetrics(ch, conn)
+}
+
+func TestUnmappedModuleMetrics(t *testing.T) {
+	const info = "# Modules\r\n" +
+		"search_vector_registry_entry_cnt:4\r\n" + // Mapped gauge despite the suffix.
+		"search_vector_registry_sharing_active:true\r\n" +
+		"search_successful_requests_count:8\r\n" + // Mapped counter keeps _count.
+		"search_successful_requests_count:9\r\n" + // Duplicate mapped field.
+		"search_vector_requests_count:0\r\n" +
+		"count:7\n" + // Adding the prefix must not change the inferred type.
+		"custom-events_cnt:5\r\ncustom_events_total:9\r\n" + // Same final name, first wins.
+		"custom_temperature:-1.25\ncustom_already_total:6\n" +
+		"exporter_scrapes_total:1\ncommands_latencies_usec_sum:2\ngo_requests_cnt:3\n" +
+		"info:1\nfork_in_progress:1\nfork_last_cow_size:2\n" + // Existing module_* names.
+		"search_failure_requests_count:-1\nsearch_number_of_indexes:NaN\n" +
+		"custom_negative_count:-1\ncustom_nan:NaN\ncustom_inf_total:+Inf\n" +
+		"custom_server:host=localhost,status=healthy\ncustom_healthy:true\n"
+
+	type sample struct {
+		kind  dto.MetricType
+		value float64
+	}
+	for _, ns := range []string{"redis", ""} {
+		e, err := NewRedisExporter("", Options{Namespace: ns, AppendInstanceRoleLabel: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.instanceRole = "master"
+		reg := prometheus.NewRegistry()
+		reg.MustRegister(moduleTestCollector{e, info})
+		prefix := ns
+		if ns != "" {
+			prefix += "_"
+		}
+		want := map[string]sample{
+			prefix + "search_vector_registry_entry_count":    {dto.MetricType_GAUGE, 4},
+			prefix + "search_vector_registry_sharing_active": {dto.MetricType_GAUGE, 1},
+			prefix + "search_successful_requests_count":      {dto.MetricType_COUNTER, 8},
+			prefix + "module_search_vector_requests_total":   {dto.MetricType_COUNTER, 0},
+			prefix + "module_count":                          {dto.MetricType_GAUGE, 7},
+			prefix + "module_custom_events_total":            {dto.MetricType_COUNTER, 5},
+			prefix + "module_custom_temperature":             {dto.MetricType_GAUGE, -1.25},
+			prefix + "module_custom_already_total":           {dto.MetricType_COUNTER, 6},
+			prefix + "module_exporter_scrapes_total":         {dto.MetricType_COUNTER, 1},
+			prefix + "module_commands_latencies_usec_sum":    {dto.MetricType_GAUGE, 2},
+			prefix + "module_go_requests_total":              {dto.MetricType_COUNTER, 3},
+		}
+		for scrape := range 2 {
+			families, err := reg.Gather()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]sample{}
+			for _, family := range families {
+				m := family.Metric[0]
+				if len(m.Label) != 1 || m.Label[0].GetName() != "instance_role" || m.Label[0].GetValue() != "master" {
+					t.Errorf("%s: want instance_role=master, got %v", family.GetName(), m.Label)
+				}
+				value := m.GetGauge().GetValue()
+				if family.GetType() == dto.MetricType_COUNTER {
+					value = m.GetCounter().GetValue()
+				}
+				got[family.GetName()] = sample{family.GetType(), value}
+			}
+			if !maps.Equal(got, want) {
+				t.Errorf("scrape %d: got %v, want %v", scrape, got, want)
+			}
+		}
 	}
 }

@@ -50,6 +50,15 @@ func (e *Exporter) parseAndRegisterConstMetric(ch chan<- prometheus.Metric, fiel
 		return
 	}
 
+	name, val, kind, err := e.parseConstMetric(fieldKey, fieldValue)
+	if err != nil {
+		log.Debugf("couldn't parse %s, err: %s", fieldValue, err)
+		return
+	}
+	e.registerConstMetric(ch, name, val, kind)
+}
+
+func (e *Exporter) parseConstMetric(fieldKey, fieldValue string) (string, float64, prometheus.ValueType, error) {
 	orgMetricName := sanitizeMetricName(fieldKey)
 	metricName := orgMetricName
 	if newName, ok := e.metricMapGauges[metricName]; ok {
@@ -73,11 +82,9 @@ func (e *Exporter) parseAndRegisterConstMetric(ch chan<- prometheus.Metric, fiel
 
 	default:
 		val, err = strconv.ParseFloat(fieldValue, 64)
-
 	}
 	if err != nil {
-		log.Debugf("couldn't parse %s, err: %s", fieldValue, err)
-		return
+		return "", 0, 0, err
 	}
 
 	t := prometheus.GaugeValue
@@ -93,7 +100,7 @@ func (e *Exporter) parseAndRegisterConstMetric(ch chan<- prometheus.Metric, fiel
 		val /= 1e3
 	}
 
-	e.registerConstMetric(ch, metricName, val, t)
+	return metricName, val, t, nil
 }
 
 func (e *Exporter) registerConstMetricGauge(ch chan<- prometheus.Metric, metric string, val float64, labels ...string) {
