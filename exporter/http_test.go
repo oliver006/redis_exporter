@@ -1,6 +1,7 @@
 package exporter
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"math/rand"
@@ -12,8 +13,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-
-	log "github.com/sirupsen/logrus"
 )
 
 func TestHTTPScrapeMetricsEndpoints(t *testing.T) {
@@ -79,13 +78,13 @@ func TestHTTPScrapeMetricsEndpoints(t *testing.T) {
 
 		{name: "addr-no-prefix", addr: strings.TrimPrefix(addr, "redis://"), csk: csk, css: css, cntk: cntk},
 
-		{name: "scrape-target-no-prefix", pwd: "", scrape: true, target: strings.TrimPrefix(addr, "redis://"), ck: csk, cs: css, cntk: cntk},
+		{name: "scrape-target-no-prefix", scrape: true, target: strings.TrimPrefix(addr, "redis://"), ck: csk, cs: css, cntk: cntk},
 		{name: "scrape-broken-target", wantStatusCode: http.StatusBadRequest, scrape: true, target: "://nope"},
 		{name: "scrape-broken-target2", wantStatusCode: http.StatusBadRequest, scrape: true, target: addr + "-", csk: csk, css: css, cntk: cntk},
 		{name: "scrape-broken-cs", wantStatusCode: http.StatusBadRequest, scrape: true, target: addr, scrapeCs: "1=2=3=4"},
 
-		{name: "scrape-ck", pwd: "", scrape: true, target: addr, ck: csk, scrapeCs: css, cntk: cntk},
-		{name: "scrape-csk", pwd: "", scrape: true, target: addr, csk: csk, css: css, cntk: cntk},
+		{name: "scrape-ck", scrape: true, target: addr, ck: csk, scrapeCs: css, cntk: cntk},
+		{name: "scrape-csk", scrape: true, target: addr, csk: csk, css: css, cntk: cntk},
 
 		{name: "scrape-pwd-ck", pwd: "redis-password", scrape: true, target: pwdAddr, ck: csk, scrapeCs: css, cntk: cntk},
 		{name: "scrape-pwd-csk", pwd: "redis-password", scrape: true, target: pwdAddr, csk: csk, scrapeCs: css, cntk: cntk},
@@ -93,27 +92,24 @@ func TestHTTPScrapeMetricsEndpoints(t *testing.T) {
 		{name: "error-scrape-no-target", wantStatusCode: http.StatusBadRequest, scrape: true, target: ""},
 	} {
 		t.Run(tst.name, func(t *testing.T) {
-			options := Options{
-				Namespace: "test",
-				Password:  tst.pwd,
+			e := newTestExporter(t, tst.addr, Options{
+				Namespace:          "test",
+				Password:           tst.pwd,
+				CheckSingleKeys:    tst.csk,
+				CheckKeys:          tst.ck,
+				CheckSingleStreams: tst.css,
+				CheckStreams:       tst.cs,
+				CountKeys:          tst.cntk,
+				CheckKeysBatchSize: 1000,
 				LuaScript: map[string][]byte{
 					"test.lua": []byte(`return {"a", "11", "b", "12", "c", "13"}`),
 				},
-			}
-
-			options.CheckSingleKeys = tst.csk
-			options.CheckKeys = tst.ck
-			options.CheckSingleStreams = tst.css
-			options.CheckStreams = tst.cs
-			options.CountKeys = tst.cntk
-			options.CheckKeysBatchSize = 1000
-
-			e := newTestExporter(t, tst.addr, options)
+			})
 			ts := httptest.NewServer(e)
+			defer ts.Close()
 
-			u := ts.URL
+			u := ts.URL + "/metrics"
 			if tst.scrape {
-				u += "/scrape"
 				v := url.Values{}
 				v.Add("target", tst.target)
 				v.Add("check-single-keys", tst.csk)
@@ -121,31 +117,14 @@ func TestHTTPScrapeMetricsEndpoints(t *testing.T) {
 				v.Add("check-streams", tst.scrapeCs)
 				v.Add("check-single-streams", tst.css)
 				v.Add("count-keys", tst.cntk)
-
-				up, _ := url.Parse(u)
-				up.RawQuery = v.Encode()
-				u = up.String()
-			} else {
-				u += "/metrics"
+				u = ts.URL + "/scrape?" + v.Encode()
 			}
 
-			wantStatusCode := http.StatusOK
-			if tst.wantStatusCode != 0 {
-				wantStatusCode = tst.wantStatusCode
-			}
-
-			gotStatusCode, body := downloadURLWithStatusCode(t, u)
-
-			if gotStatusCode != wantStatusCode {
-				t.Fatalf("got status code: %d   wanted: %d", gotStatusCode, wantStatusCode)
+			wantStatus := cmp.Or(tst.wantStatusCode, http.StatusOK)
+			body := downloadURL(t, u, wantStatus)
+			if wantStatus != http.StatusOK {
 				return
 			}
-
-			// we can stop here if we expected a non-200 response
-			if wantStatusCode != http.StatusOK {
-				return
-			}
-
 			wants := []string{
 				// metrics
 				`test_connected_clients`,
@@ -195,76 +174,59 @@ func TestHTTPScrapeMetricsEndpoints(t *testing.T) {
 					break
 				}
 			}
-			ts.Close()
 		})
 	}
 }
 
 func TestSimultaneousMetricsHttpRequests(t *testing.T) {
 	addr := requireTestURI(t, "TEST_REDIS_URI")
-	uris := []string{
-		addr,
-		requireTestURI(t, "TEST_REDIS7_URI"),
-		requireTestURI(t, "TEST_VALKEY9_URI"),
-		requireTestURI(t, "TEST_KEYDB01_URI"),
-		requireTestURI(t, "TEST_KEYDB02_URI"),
-		requireTestURI(t, "TEST_REDIS5_URI"),
-		requireTestURI(t, "TEST_REDIS6_URI"),
-		requireTestURI(t, "TEST_VALKEY9_BUNDLE_URI"),
-
-		// Tile38 and cluster targets need to be last so they can be identified below.
-		requireTestURI(t, "TEST_VALKEY_CLUSTER_MASTER_URI"),
-		requireTestURI(t, "TEST_VALKEY_CLUSTER_SLAVE_URI"),
-		requireTestURI(t, "TEST_TILE38_URI"),
+	var paths []string
+	for _, target := range []struct {
+		uri       string
+		checkKeys bool
+	}{
+		{addr, true},
+		{requireTestURI(t, "TEST_REDIS7_URI"), true},
+		{requireTestURI(t, "TEST_VALKEY9_URI"), true},
+		{requireTestURI(t, "TEST_KEYDB01_URI"), true},
+		{requireTestURI(t, "TEST_KEYDB02_URI"), true},
+		{requireTestURI(t, "TEST_REDIS5_URI"), true},
+		{requireTestURI(t, "TEST_REDIS6_URI"), true},
+		{requireTestURI(t, "TEST_VALKEY9_BUNDLE_URI"), true},
+		// These targets don't support SELECT for the test database.
+		{requireTestURI(t, "TEST_VALKEY_CLUSTER_MASTER_URI"), false},
+		{requireTestURI(t, "TEST_VALKEY_CLUSTER_SLAVE_URI"), false},
+		{requireTestURI(t, "TEST_TILE38_URI"), false},
+	} {
+		q := url.Values{"target": {target.uri}}
+		if target.checkKeys {
+			q.Set("check-single-keys", dbNumStrFull+"="+url.QueryEscape(testKeys[0]))
+		}
+		paths = append(paths, "/scrape?"+q.Encode())
 	}
 
 	setupTestKeys(t, addr)
 	defer deleteTestKeys(t, addr)
 
-	e := newTestExporter(t, "", Options{Namespace: "test", InclSystemMetrics: false})
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 	ts := httptest.NewServer(e)
 	defer ts.Close()
 
-	t.Logf("uris: %#v", uris)
-
-	goroutines := 20
+	wants := []string{"test_connected_clients", "test_commands_processed_total", "test_instance_info", "test_up 1"}
 	var wg sync.WaitGroup
-	wg.Add(goroutines)
-	for ; goroutines > 0; goroutines-- {
-		go func() {
-			requests := 100
-			for ; requests > 0; requests-- {
-				v := url.Values{}
-
-				uriIdx := rand.Intn(len(uris))
-				target := uris[uriIdx]
-				v.Add("target", target)
-
-				// not appending this param for Tile38 and cluster (the last two in the list)
-				// Tile38 & cluster don't support the SELECT command, so this test will fail and spam the logs
-				if uriIdx < len(uris)-3 {
-					v.Add("check-single-keys", dbNumStrFull+"="+url.QueryEscape(testKeys[0]))
-				}
-				up, _ := url.Parse(ts.URL + "/scrape")
-				up.RawQuery = v.Encode()
-				fullURL := up.String()
-
-				body := downloadURL(t, fullURL)
-				wants := []string{
-					`test_connected_clients`,
-					`test_commands_processed_total`,
-					`test_instance_info`,
-					`test_up 1`,
-				}
+	for range 20 {
+		wg.Go(func() {
+			for range 100 {
+				u := ts.URL + paths[rand.Intn(len(paths))]
+				body := downloadURL(t, u, http.StatusOK)
 				for _, want := range wants {
 					if !strings.Contains(body, want) {
-						t.Errorf("fullURL: %s    - want metrics to include %q, have:\n%s", fullURL, want, body)
-						break
+						t.Errorf("GET %s missing %q in scrape response:\n%s", u, want, body)
+						return
 					}
 				}
 			}
-			wg.Done()
-		}()
+		})
 	}
 	wg.Wait()
 }
@@ -288,7 +250,7 @@ func TestHttpHandlers(t *testing.T) {
 		},
 	} {
 		t.Run(fmt.Sprintf("path: %s", tst.path), func(t *testing.T) {
-			body := downloadURL(t, ts.URL+tst.path)
+			body := downloadURL(t, ts.URL+tst.path, http.StatusOK)
 			if !strings.Contains(body, tst.want) {
 				t.Fatalf(`error, expected string "%s" in body, got body: \n\n%s`, tst.want, body)
 			}
@@ -311,134 +273,59 @@ func TestDiscoverClusterNodesInvalidAddress(t *testing.T) {
 func TestHttpDiscoverClusterNodesHandlers(t *testing.T) {
 	clusterAddr := requireTestURI(t, "TEST_VALKEY_CLUSTER_MASTER_URI")
 	nonClusterAddr := requireTestURI(t, "TEST_REDIS_URI")
+	const unavailable = "The discovery endpoint is only available on a redis cluster"
+	const unreachable = "doesnt-exist:9876"
 
-	tests := []struct {
+	for _, tt := range []struct {
 		addr      string
-		want      string
 		isCluster bool
+		status    int
+		want      []string
 	}{
-		{
-			addr:      clusterAddr,
-			want:      "redis://127.0.0.1:7000",
-			isCluster: true,
-		},
-		{
-			addr:      clusterAddr,
-			want:      "redis://127.0.0.1:7001",
-			isCluster: true,
-		},
-		{
-			addr:      clusterAddr,
-			want:      "redis://127.0.0.1:7002",
-			isCluster: true,
-		},
-		{
-			addr:      clusterAddr,
-			want:      "The discovery endpoint is only available on a redis cluster",
-			isCluster: false,
-		},
-		{
-			addr:      nonClusterAddr,
-			want:      "The discovery endpoint is only available on a redis cluster",
-			isCluster: false,
-		},
-		{
-			addr:      nonClusterAddr,
-			want:      "ouldn't connect to redis cluster: cluster refresh failed",
-			isCluster: true,
-		},
-		{
-			addr:      "doesnt-exist:9876",
-			want:      "The discovery endpoint is only available on a redis cluster",
-			isCluster: false,
-		},
-		{
-			addr:      "doesnt-exist:9876",
-			want:      "Couldn't connect to redis cluster: cluster refresh failed: redisc: all nodes failed",
-			isCluster: true,
-		},
-	}
-
-	for _, tst := range tests {
-		t.Run(fmt.Sprintf("addr: %s, isCluster: %v", tst.addr, tst.isCluster), func(t *testing.T) {
-			e := newTestExporter(t, tst.addr, Options{
-				Namespace: "test",
-				IsCluster: tst.isCluster,
-			})
+		{clusterAddr, true, http.StatusOK, []string{
+			"redis://127.0.0.1:7000",
+			"redis://127.0.0.1:7001",
+			"redis://127.0.0.1:7002",
+		}},
+		{clusterAddr, false, http.StatusBadRequest, []string{unavailable}},
+		{nonClusterAddr, false, http.StatusBadRequest, []string{unavailable}},
+		{nonClusterAddr, true, http.StatusInternalServerError, []string{"Couldn't connect to redis cluster: cluster refresh failed"}},
+		{unreachable, false, http.StatusBadRequest, []string{unavailable}},
+		{unreachable, true, http.StatusInternalServerError, []string{"Couldn't connect to redis cluster: cluster refresh failed: redisc: all nodes failed"}},
+	} {
+		t.Run(fmt.Sprintf("%s/cluster=%t", tt.addr, tt.isCluster), func(t *testing.T) {
+			e := newTestExporter(t, tt.addr, Options{Namespace: "test", IsCluster: tt.isCluster})
 			ts := httptest.NewServer(e)
 			defer ts.Close()
 
-			body := downloadURL(t, ts.URL+"/discover-cluster-nodes")
-			if !strings.Contains(body, tst.want) {
-				t.Fatalf(`error, expected string "%s" in body, got body: \n\n%s`, tst.want, body)
+			body := downloadURL(t, ts.URL+"/discover-cluster-nodes", tt.status)
+			for _, want := range tt.want {
+				if !strings.Contains(body, want) {
+					t.Errorf("missing %q in discovery response: %s", want, body)
+				}
 			}
 		})
 	}
 }
 
 func TestReloadHandlers(t *testing.T) {
-	eWithPwdfile := newTestExporter(t, "", Options{Namespace: "test", RedisPwdFile: "../contrib/sample-pwd-file.json"})
-	ts := httptest.NewServer(eWithPwdfile)
-	defer ts.Close()
-
-	for _, tst := range []struct {
-		e    *Exporter
-		path string
-		want string
+	for _, tt := range []struct {
+		name   string
+		file   string
+		status int
+		want   string
 	}{
-		{
-			path: "/-/reload",
-			want: `ok`,
-		},
+		{"valid", samplePwdFile, http.StatusOK, "ok"},
+		{"unspecified", "", http.StatusBadRequest, "There is no pwd file specified\n"},
+		{"malformed", samplePwdFile + "-malformed", http.StatusInternalServerError, "failed to reload passwords file: unexpected end of JSON input\n"},
 	} {
-		t.Run(fmt.Sprintf("path: %s", tst.path), func(t *testing.T) {
-			body := downloadURL(t, ts.URL+tst.path)
-			if !strings.Contains(body, tst.want) {
-				t.Fatalf(`error, expected string "%s" in body, got body: \n\n%s`, tst.want, body)
-			}
-		})
-	}
+		t.Run(tt.name, func(t *testing.T) {
+			e := newTestExporter(t, "", Options{Namespace: "test", RedisPwdFile: tt.file})
+			ts := httptest.NewServer(e)
+			defer ts.Close()
 
-	eWithnoPwdfile := newTestExporter(t, "", Options{Namespace: "test"})
-	ts2 := httptest.NewServer(eWithnoPwdfile)
-	defer ts2.Close()
-
-	for _, tst := range []struct {
-		e    *Exporter
-		path string
-		want string
-	}{
-		{
-			path: "/-/reload",
-			want: `There is no pwd file specified`,
-		},
-	} {
-		t.Run(fmt.Sprintf("path: %s", tst.path), func(t *testing.T) {
-			body := downloadURL(t, ts2.URL+tst.path)
-			if !strings.Contains(body, tst.want) {
-				t.Fatalf(`error, expected string "%s" in body, got body: \n\n%s`, tst.want, body)
-			}
-		})
-	}
-
-	eWithMalformedPwdfile := newTestExporter(t, "", Options{Namespace: "test", RedisPwdFile: "../contrib/sample-pwd-file.json-malformed"})
-	ts3 := httptest.NewServer(eWithMalformedPwdfile)
-	defer ts3.Close()
-
-	for _, tst := range []struct {
-		e    *Exporter
-		path string
-		want string
-	}{
-		{
-			path: "/-/reload",
-			want: `failed to reload passwords file: unexpected end of JSON input`,
-		},
-	} {
-		t.Run(fmt.Sprintf("path: %s", tst.path), func(t *testing.T) {
-			body := downloadURL(t, ts3.URL+tst.path)
-			if !strings.Contains(body, tst.want) {
-				t.Fatalf(`error, expected string "%s" in body, got body: \n\n%s`, tst.want, body)
+			if body := downloadURL(t, ts.URL+"/-/reload", tt.status); body != tt.want {
+				t.Errorf("reload returned %q, want %q", body, tt.want)
 			}
 		})
 	}
@@ -750,25 +637,23 @@ func scrapeMetrics(t *testing.T, e *Exporter) string {
 	return w.Body.String()
 }
 
-func downloadURL(t *testing.T, u string) string {
-	_, res := downloadURLWithStatusCode(t, u)
-	return res
-}
-
-func downloadURLWithStatusCode(t *testing.T, u string) (int, string) {
-	log.Debugf("downloadURL() %s", u)
-
+func downloadURL(t *testing.T, u string, wantStatus int) string {
+	t.Helper()
 	resp, err := http.Get(u)
 	if err != nil {
-		t.Fatal(err)
+		t.Error(err)
+		return ""
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		t.Fatal(err)
+		t.Error(err)
+		return ""
 	}
-
-	return resp.StatusCode, string(body)
+	if resp.StatusCode != wantStatus {
+		t.Errorf("GET %s returned HTTP %d, want %d: %s", u, resp.StatusCode, wantStatus, body)
+	}
+	return string(body)
 }
 
 func TestScrapeEndpointDisabled(t *testing.T) {
@@ -779,15 +664,7 @@ func TestScrapeEndpointDisabled(t *testing.T) {
 	ts := httptest.NewServer(e)
 	defer ts.Close()
 
-	resp, err := http.Get(ts.URL + "/scrape")
-	if err != nil {
-		t.Fatalf("Failed to send request: %v", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusNotFound {
-		t.Errorf("Expected status code %d for disabled /scrape endpoint, got %d", http.StatusNotFound, resp.StatusCode)
-	}
+	downloadURL(t, ts.URL+"/scrape", http.StatusNotFound)
 }
 
 func TestUnknownPathReturns404(t *testing.T) {
@@ -807,15 +684,7 @@ func TestUnknownPathReturns404(t *testing.T) {
 
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {
-			resp, err := http.Get(ts.URL + path)
-			if err != nil {
-				t.Fatalf("Failed to send request to %s: %v", path, err)
-			}
-			defer resp.Body.Close()
-
-			if resp.StatusCode != http.StatusNotFound {
-				t.Errorf("Expected 404 for path %s, got %d", path, resp.StatusCode)
-			}
+			downloadURL(t, ts.URL+path, http.StatusNotFound)
 		})
 	}
 }

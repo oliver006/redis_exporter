@@ -116,10 +116,10 @@ func TestTLSServerNameScrapeEndpointOverride(t *testing.T) {
 	for _, param := range []string{"tls_server_name", "tls-server-name"} {
 		t.Run(param, func(t *testing.T) {
 			v := url.Values{"target": {uri}, param: {"localhost"}}
-			statusCode, body := downloadURLWithStatusCode(t, ts.URL+"/scrape?"+v.Encode())
-			if statusCode != http.StatusOK || !strings.Contains(body, "\ntest_up 1\n") ||
+			body := downloadURL(t, ts.URL+"/scrape?"+v.Encode(), http.StatusOK)
+			if !strings.Contains(body, "\ntest_up 1\n") ||
 				!strings.Contains(body, `test_exporter_last_scrape_error{err=""} 0`) {
-				t.Fatalf("expected successful scrape, got HTTP %d:\n%s", statusCode, body)
+				t.Fatalf("expected successful scrape, got:\n%s", body)
 			}
 		})
 	}
