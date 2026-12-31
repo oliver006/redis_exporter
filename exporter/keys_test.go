@@ -355,6 +355,66 @@ func TestScanKeys(t *testing.T) {
 	}
 }
 
+func TestScanCursorIsPassedBackUnchanged(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		cursor any
+		want   string
+	}{
+		{name: "small number", cursor: []byte("17"), want: "17"},
+		{name: "larger than int64", cursor: []byte("18446744073709551615"), want: "18446744073709551615"},
+		{name: "kvrocks string", cursor: []byte("_foo:18"), want: "_foo:18"},
+		{name: "integer reply", cursor: int64(17), want: "17"},
+	} {
+		t.Run("scanKeys "+tt.name, func(t *testing.T) {
+			c := &queuedRedisConn{replies: []redisReply{
+				{value: []any{tt.cursor, []any{[]byte("foo:1"), []byte("foo:2")}}},
+				{value: []any{[]byte("0"), []any{[]byte("foo:3")}}},
+			}}
+			got, err := getKeysCount(c, "foo:*", defaultCount)
+			if err != nil {
+				t.Fatalf("getKeysCount() err: %s", err)
+			}
+			if got != 3 {
+				t.Errorf("got %d keys, want 3", got)
+			}
+			if len(c.calls) != 2 || c.calls[1][1] != tt.want {
+				t.Errorf("want a second SCAN with cursor %q, got calls: %v", tt.want, c.calls)
+			}
+		})
+
+		t.Run("key groups "+tt.name, func(t *testing.T) {
+			c := &queuedRedisConn{replies: []redisReply{
+				{value: []any{tt.cursor, []any{[]any{[]byte("foo"), int64(2), int64(100)}}}},
+				{value: []any{[]byte("0"), []any{[]any{[]byte("foo"), int64(1), int64(50)}}}},
+			}}
+			groups, err := gatherKeyGroupMetrics(c, defaultCount, []string{"^(foo):"})
+			if err != nil {
+				t.Fatalf("gatherKeyGroupMetrics() err: %s", err)
+			}
+			if g := groups["foo"]; g == nil || g.count != 3 || g.memoryUsage != 150 {
+				t.Errorf("want count 3 and memory usage 150 for group foo, got: %+v", g)
+			}
+			// args of EVALSHA: command, script hash, number of keys, cursor
+			if len(c.calls) != 2 || c.calls[1][3] != tt.want {
+				t.Errorf("want a second script call with cursor %q, got calls: %v", tt.want, c.calls)
+			}
+		})
+	}
+}
+
+func TestScanInvalidCursor(t *testing.T) {
+	c := &queuedRedisConn{replies: []redisReply{{value: []any{nil, []any{[]byte("foo:1")}}}}}
+	if _, err := getKeysCount(c, "foo:*", defaultCount); err == nil {
+		t.Error("getKeysCount() should fail for a reply without a cursor")
+	}
+
+	c = &queuedRedisConn{replies: []redisReply{{value: []any{nil, []any{}}}}}
+	if _, err := gatherKeyGroupMetrics(c, defaultCount, []string{"^(foo):"}); err == nil {
+		t.Error("gatherKeyGroupMetrics() should fail for a reply without a cursor")
+	}
+}
+
 func TestScanKeysWithType(t *testing.T) {
 	fixtures := []keyFixture{
 		newKeyFixture("SET", "scan_type_test_string_1", "Woohoo!"),
