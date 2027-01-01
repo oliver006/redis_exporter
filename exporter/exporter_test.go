@@ -18,9 +18,9 @@ import (
 	"github.com/mna/redisc"
 
 	"github.com/gomodule/redigo/redis"
+	"github.com/oliver006/redis_exporter/internal/log"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
-	log "github.com/sirupsen/logrus"
 )
 
 const (
@@ -86,7 +86,7 @@ func requireTestURI(t *testing.T, env string) string {
 func setupKeys(t *testing.T, c redis.Conn, dbNum string) error {
 	if _, err := doRedisCmd(c, "SELECT", dbNum); err != nil {
 		// not failing on this one - cluster doesn't allow for SELECT so we log and ignore the error
-		log.Printf("setupTestKeys() - couldn't setup redis, err: %s ", err)
+		log.Infof("setupTestKeys() - couldn't setup redis, err: %s ", err)
 	}
 
 	testValue := 1234.56
@@ -192,7 +192,7 @@ func setupKeys(t *testing.T, c redis.Conn, dbNum string) error {
 
 func deleteKeys(c redis.Conn, dbNum string) {
 	if _, err := doRedisCmd(c, "SELECT", dbNum); err != nil {
-		log.Printf("deleteTestKeys() - couldn't setup redis, err: %s ", err)
+		log.Infof("deleteTestKeys() - couldn't setup redis, err: %s ", err)
 		// not failing on this one - cluster doesn't allow for SELECT so we log and ignore the error
 	}
 
@@ -1059,10 +1059,8 @@ func TestGetInstanceRoleFromInfo(t *testing.T) {
 func init() {
 	ll := strings.ToLower(os.Getenv("LOG_LEVEL"))
 	if pl, err := log.ParseLevel(ll); err == nil {
-		log.Printf("Setting log level to: %s", ll)
-		log.SetLevel(pl)
-	} else {
-		log.SetLevel(log.InfoLevel)
+		log.Infof("Setting log level to: %s", ll)
+		log.Configure(os.Stderr, pl, "txt")
 	}
 
 	testTimestamp := time.Now().Unix()

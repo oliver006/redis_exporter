@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/gomodule/redigo/redis"
+	"github.com/oliver006/redis_exporter/internal/log"
 	"github.com/prometheus/client_golang/prometheus"
-	log "github.com/sirupsen/logrus"
 )
 
 var reSentinelMaster = regexp.MustCompile(`^master\d+`)

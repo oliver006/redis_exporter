@@ -1,12 +1,16 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"flag"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	log "github.com/sirupsen/logrus"
+	"github.com/oliver006/redis_exporter/internal/log"
 )
 
 func TestGetEnv(t *testing.T) {
@@ -212,50 +216,6 @@ func TestGetEnvInt64(t *testing.T) {
 	}
 }
 
-func TestParseLogLevel(t *testing.T) {
-	tests := []struct {
-		name        string
-		level       string
-		expected    log.Level
-		expectError bool
-	}{
-		{"debug level", "debug", log.DebugLevel, false},
-		{"DEBUG level", "DEBUG", log.DebugLevel, false},
-		{"info level", "info", log.InfoLevel, false},
-		{"INFO level", "INFO", log.InfoLevel, false},
-		{"warn level", "warn", log.WarnLevel, false},
-		{"WARN level", "WARN", log.WarnLevel, false},
-		{"warning level", "warning", log.WarnLevel, false},
-		{"WARNING level", "WARNING", log.WarnLevel, false},
-		{"error level", "error", log.ErrorLevel, false},
-		{"ERROR level", "ERROR", log.ErrorLevel, false},
-		{"invalid level", "invalid", log.InfoLevel, true},
-		{"empty level", "", log.InfoLevel, true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result, err := parseLogLevel(tt.level)
-			if tt.expectError {
-				if err == nil {
-					t.Errorf("parseLogLevel(%s) expected error but got none", tt.level)
-				}
-				// For invalid levels, we still expect InfoLevel as default
-				if result != tt.expected {
-					t.Errorf("parseLogLevel(%s) = %v, expected %v", tt.level, result, tt.expected)
-				}
-			} else {
-				if err != nil {
-					t.Errorf("parseLogLevel(%s) unexpected error: %v", tt.level, err)
-				}
-				if result != tt.expected {
-					t.Errorf("parseLogLevel(%s) = %v, expected %v", tt.level, result, tt.expected)
-				}
-			}
-		})
-	}
-}
-
 func TestValidateTLSClientConfig(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -354,49 +314,83 @@ func TestLoadScripts(t *testing.T) {
 }
 
 func TestSetupLogging(t *testing.T) {
-	// Save original log level to restore after tests
-	originalLevel := log.GetLevel()
-	defer log.SetLevel(originalLevel)
-
 	tests := []struct {
 		name          string
 		isDebug       bool
-		logLevel      string
-		logFormat     string
-		expectedLevel log.Level
+		level, format string
+		want          []string
 	}{
-		{"debug enabled", true, "info", "txt", log.DebugLevel},
-		{"info level", false, "info", "txt", log.InfoLevel},
-		{"warn level", false, "warn", "txt", log.WarnLevel},
-		{"error level", false, "error", "txt", log.ErrorLevel},
-		{"invalid level defaults to info", false, "invalid", "txt", log.InfoLevel},
-		{"json format", false, "info", "json", log.InfoLevel},
-		{"text format", false, "info", "txt", log.InfoLevel},
+		{"debug overrides error", true, "error", "txt", []string{"debug", "info", "debug", "info", "warning", "error"}},
+		{"debug level", false, "debug", "txt", []string{"info", "debug", "info", "warning", "error"}},
+		{"info level", false, "info", "txt", []string{"info", "info", "warning", "error"}},
+		{"warn level", false, "warn", "txt", []string{"warning", "error"}},
+		{"warning alias", false, "WARNING", "json", []string{"warning", "error"}},
+		{"error level", false, "error", "json", []string{"error"}},
+		{"invalid level defaults to info", false, "invalid", "txt", []string{"info", "info", "warning", "error"}},
+		{"unknown format defaults to text", false, "warn", "other", []string{"warning", "error"}},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := setupLogging(tt.isDebug, tt.logLevel, tt.logFormat)
-			if err != nil {
-				t.Errorf("setupLogging() unexpected error: %v", err)
-			}
+			var buf bytes.Buffer
+			t.Cleanup(setupLogging(&buf, tt.isDebug, tt.level, tt.format))
+			log.Debugf("debug")
+			log.Infof("info")
+			log.Warnf("warning")
+			log.Errorf("error")
 
-			if log.GetLevel() != tt.expectedLevel {
-				t.Errorf("setupLogging() level = %v, expected %v", log.GetLevel(), tt.expectedLevel)
+			lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+			if len(lines) != len(tt.want) {
+				t.Fatalf("want %d lines, got %q", len(tt.want), lines)
 			}
-
-			// Check formatter type (basic check)
-			formatter := log.StandardLogger().Formatter
-			if tt.logFormat == "json" {
-				if _, ok := formatter.(*log.JSONFormatter); !ok {
-					t.Errorf("setupLogging() expected JSONFormatter for json format")
-				}
-			} else {
-				if _, ok := formatter.(*log.TextFormatter); !ok {
-					t.Errorf("setupLogging() expected TextFormatter for txt format")
+			for i, level := range tt.want {
+				if tt.format == "json" {
+					var entry struct{ Level string }
+					if err := json.Unmarshal([]byte(lines[i]), &entry); err != nil || entry.Level != level {
+						t.Errorf("want JSON level %q, got %q", level, lines[i])
+					}
+				} else if !strings.Contains(lines[i], " level="+level+" ") {
+					t.Errorf("want text level %q, got %q", level, lines[i])
 				}
 			}
 		})
+	}
+}
+
+// Run the flag parser and fatal exit paths in a separate process.
+func TestLoggingCLI(t *testing.T) {
+	if flag.Arg(0) == "redis_exporter" {
+		os.Args = flag.Args()
+		main()
+		os.Exit(0)
+	}
+
+	run := func(args ...string) (string, string, int) {
+		t.Helper()
+		cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestLoggingCLI$", "--", "redis_exporter"}, args...)...)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); err != nil && cmd.ProcessState == nil {
+			t.Fatal(err)
+		}
+		return stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()
+	}
+
+	t.Setenv("REDIS_EXPORTER_LOG_FORMAT", "json")
+	t.Setenv("REDIS_EXPORTER_LOG_LEVEL", "error")
+	t.Setenv("REDIS_EXPORTER_DEBUG", "true")
+	const banner = ` level=info msg="Redis Metrics Exporter `
+	stdout, stderr, code := run("--version")
+	if code != 0 || stderr != "" || !strings.Contains(stdout, banner) || strings.Count(stdout, "\n") != 1 {
+		t.Fatalf("--version returned %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+
+	stdout, stderr, code = run("--connection-timeout=invalid")
+	lines := strings.Split(strings.TrimSuffix(stderr, "\n"), "\n")
+	if code != 1 || stdout != "" || len(lines) != 4 || !strings.Contains(lines[0], banner) ||
+		!strings.HasPrefix(lines[1], `{"level":"debug","msg":"Enabling debug output",`) ||
+		!strings.HasPrefix(lines[2], `{"level":"info","msg":"Setting log level to \"debug\"",`) ||
+		!strings.HasPrefix(lines[3], `{"level":"fatal","msg":"Couldn't parse connection timeout duration,`) {
+		t.Fatalf("invalid timeout returned %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
 
@@ -456,16 +450,11 @@ func TestMainFunctionsIntegration(t *testing.T) {
 	}
 
 	// Test logging setup
-	originalLevel := log.GetLevel()
-	defer log.SetLevel(originalLevel)
-
-	err := setupLogging(false, "debug", "json")
-	if err != nil {
-		t.Errorf("setupLogging failed: %v", err)
-	}
-
-	if log.GetLevel() != log.DebugLevel {
-		t.Errorf("Expected debug level, got %v", log.GetLevel())
+	var buf bytes.Buffer
+	t.Cleanup(setupLogging(&buf, false, "debug", "json"))
+	log.Debugf("test message")
+	if !strings.Contains(buf.String(), `"level":"debug","msg":"test message"`) {
+		t.Errorf("expected JSON debug log, got %q", buf.String())
 	}
 
 	// Test script loading

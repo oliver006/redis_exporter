@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"os"
 
-	log "github.com/sirupsen/logrus"
+	"github.com/oliver006/redis_exporter/internal/log"
 )
 
 // LoadPwdFile reads the redis password file and returns the password map

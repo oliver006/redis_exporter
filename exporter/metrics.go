@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/oliver006/redis_exporter/internal/log"
 	"github.com/prometheus/client_golang/prometheus"
-	log "github.com/sirupsen/logrus"
 )
 
 var metricNameRE = regexp.MustCompile(`[^a-zA-Z0-9_]`)

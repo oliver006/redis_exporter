@@ -17,9 +17,9 @@ import (
 	_ "github.com/prometheus/client_golang/prometheus/promhttp/zstd"
 
 	"github.com/gomodule/redigo/redis"
+	"github.com/oliver006/redis_exporter/internal/log"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	log "github.com/sirupsen/logrus"
 )
 
 type BuildInfo struct {

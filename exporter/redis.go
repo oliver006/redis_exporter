@@ -9,7 +9,7 @@ import (
 
 	"github.com/gomodule/redigo/redis"
 	"github.com/mna/redisc"
-	log "github.com/sirupsen/logrus"
+	"github.com/oliver006/redis_exporter/internal/log"
 )
 
 func (e *Exporter) configureOptions(uri string) ([]redis.DialOption, error) {

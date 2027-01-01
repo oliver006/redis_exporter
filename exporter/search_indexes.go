@@ -5,8 +5,8 @@ import (
 	"regexp"
 
 	"github.com/gomodule/redigo/redis"
+	"github.com/oliver006/redis_exporter/internal/log"
 	"github.com/prometheus/client_golang/prometheus"
-	log "github.com/sirupsen/logrus"
 )
 
 // ftFloat is a float reported by FT.INFO. The averages of an index without any
