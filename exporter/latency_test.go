@@ -122,7 +122,7 @@ func TestLatencyHistogram(t *testing.T) {
 	deleteTestKeys(t, addr)
 }
 
-func TestExtractTotalUsecForCommand(t *testing.T) {
+func TestExtractTotalUsecs(t *testing.T) {
 	statsOutString := `# Commandstats
 cmdstat_testerr|1:calls=1,usec_per_call=5.00,rejected_calls=0,failed_calls=0
 cmdstat_testerr:calls=1,usec=2,usec_per_call=5.00,rejected_calls=0,failed_calls=0
@@ -157,8 +157,9 @@ latency_percentiles_usec_config|set:p50=23.039,p99=27.007,p99.9=27.007`
 		"FT.SEARCH":       900,
 	}
 
+	totals := extractTotalUsecs(statsOutString)
 	for cmd, expected := range testMap {
-		if res := extractTotalUsecForCommand(statsOutString, cmd); res != expected {
+		if res := totals[cmd]; res != expected {
 			t.Errorf("Incorrect usec extracted. Expected %d but got %d!", expected, res)
 		}
 	}
