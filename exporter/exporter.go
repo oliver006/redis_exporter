@@ -136,6 +136,9 @@ func NewRedisExporter(uri string, opts Options) (*Exporter, error) {
 
 	log.Debugf("NewRedisExporter = using redis uri: %s", uri)
 
+	if opts.MaxDistinctKeyGroups < 0 {
+		return nil, fmt.Errorf("max-distinct-key-groups must not be negative")
+	}
 	if opts.ExportClientIdleThreshold < 0 {
 		return nil, fmt.Errorf("export-client-idle-threshold must not be negative")
 	}
