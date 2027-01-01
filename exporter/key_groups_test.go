@@ -166,3 +166,9 @@ func TestKeyGroupMetrics(t *testing.T) {
 		})
 	}
 }
+
+func TestNewRedisExporterRejectsNegativeMaxDistinctKeyGroups(t *testing.T) {
+	if _, err := NewRedisExporter("redis://localhost:6379", Options{MaxDistinctKeyGroups: -1}); err == nil {
+		t.Fatal("expected an error for a negative MaxDistinctKeyGroups value")
+	}
+}
