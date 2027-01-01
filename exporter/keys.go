@@ -1,6 +1,7 @@
 package exporter
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -514,7 +515,14 @@ func parseScanCursor(reply any) (string, error) {
 	if n, ok := reply.(int64); ok {
 		return strconv.FormatInt(n, 10), nil
 	}
-	return redis.String(reply, nil)
+	cursor, err := redis.String(reply, nil)
+	if err != nil {
+		return "", err
+	}
+	if cursor == "" {
+		return "", errors.New("empty SCAN cursor")
+	}
+	return cursor, nil
 }
 
 // scanKeys returns a list of keys matching `pattern` by using `SCAN`, which is safer for production systems than using `KEYS`.

@@ -404,14 +404,33 @@ func TestScanCursorIsPassedBackUnchanged(t *testing.T) {
 }
 
 func TestScanInvalidCursor(t *testing.T) {
-	c := &queuedRedisConn{replies: []redisReply{{value: []any{nil, []any{[]byte("foo:1")}}}}}
-	if _, err := getKeysCount(c, "foo:*", defaultCount); err == nil {
-		t.Error("getKeysCount() should fail for a reply without a cursor")
-	}
+	for _, tt := range []struct {
+		name   string
+		cursor any
+	}{
+		{name: "nil", cursor: nil},
+		{name: "empty bytes", cursor: []byte("")},
+		{name: "empty string", cursor: ""},
+	} {
+		t.Run("scanKeys "+tt.name, func(t *testing.T) {
+			c := &queuedRedisConn{replies: []redisReply{{value: []any{tt.cursor, []any{[]byte("foo:1")}}}}}
+			if _, err := getKeysCount(c, "foo:*", defaultCount); err == nil {
+				t.Error("getKeysCount() should fail for a reply without a cursor")
+			}
+			if len(c.calls) != 1 {
+				t.Errorf("want no further SCAN, got calls: %v", c.calls)
+			}
+		})
 
-	c = &queuedRedisConn{replies: []redisReply{{value: []any{nil, []any{}}}}}
-	if _, err := gatherKeyGroupMetrics(c, defaultCount, []string{"^(foo):"}); err == nil {
-		t.Error("gatherKeyGroupMetrics() should fail for a reply without a cursor")
+		t.Run("key groups "+tt.name, func(t *testing.T) {
+			c := &queuedRedisConn{replies: []redisReply{{value: []any{tt.cursor, []any{}}}}}
+			if _, err := gatherKeyGroupMetrics(c, defaultCount, []string{"^(foo):"}); err == nil {
+				t.Error("gatherKeyGroupMetrics() should fail for a reply without a cursor")
+			}
+			if len(c.calls) != 1 {
+				t.Errorf("want no further script call, got calls: %v", c.calls)
+			}
+		})
 	}
 }
 
