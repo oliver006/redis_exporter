@@ -2,13 +2,16 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oliver006/redis_exporter/internal/log"
 )
@@ -364,9 +367,14 @@ func TestLoggingCLI(t *testing.T) {
 		os.Exit(0)
 	}
 
-	run := func(args ...string) (string, string, int) {
+	run := func(t *testing.T, args ...string) (string, string, int) {
 		t.Helper()
-		cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestLoggingCLI$", "--", "redis_exporter"}, args...)...)
+		// Bound the subprocess in case invalid configuration starts the server.
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], append([]string{"-test.run=^TestLoggingCLI$", "--", "redis_exporter"}, args...)...)
+		cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, "REDIS_") })
+		cmd.Env = append(cmd.Env, "REDIS_EXPORTER_LOG_FORMAT=json", "REDIS_EXPORTER_LOG_LEVEL=error", "REDIS_EXPORTER_DEBUG=true")
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		if err := cmd.Run(); err != nil && cmd.ProcessState == nil {
@@ -375,22 +383,44 @@ func TestLoggingCLI(t *testing.T) {
 		return stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()
 	}
 
-	t.Setenv("REDIS_EXPORTER_LOG_FORMAT", "json")
-	t.Setenv("REDIS_EXPORTER_LOG_LEVEL", "error")
-	t.Setenv("REDIS_EXPORTER_DEBUG", "true")
 	const banner = ` level=info msg="Redis Metrics Exporter `
-	stdout, stderr, code := run("--version")
+	stdout, stderr, code := run(t, "--version")
 	if code != 0 || stderr != "" || !strings.Contains(stdout, banner) || strings.Count(stdout, "\n") != 1 {
 		t.Fatalf("--version returned %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 
-	stdout, stderr, code = run("--connection-timeout=invalid")
+	stdout, stderr, code = run(t, "--connection-timeout=invalid")
 	lines := strings.Split(strings.TrimSuffix(stderr, "\n"), "\n")
 	if code != 1 || stdout != "" || len(lines) != 4 || !strings.Contains(lines[0], banner) ||
 		!strings.HasPrefix(lines[1], `{"level":"debug","msg":"Enabling debug output",`) ||
 		!strings.HasPrefix(lines[2], `{"level":"info","msg":"Setting log level to \"debug\"",`) ||
 		!strings.HasPrefix(lines[3], `{"level":"fatal","msg":"Couldn't parse connection timeout duration,`) {
 		t.Fatalf("invalid timeout returned %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+
+	missing := filepath.Join(t.TempDir(), "missing.pem")
+	for _, tt := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"key groups", []string{"--max-distinct-key-groups=-1"}, "max-distinct-key-groups must not be negative"},
+		{"conflicting auth flags", []string{"--basic-auth-password=a", "--basic-auth-hash-password=b"}, "cannot set both basic auth password and basic auth hash password"},
+		{"incomplete client TLS pair", []string{"--tls-client-cert-file=" + missing}, "TLS client key file and cert file should both be present"},
+		{"missing client CA", []string{"--tls-ca-cert-file=" + missing}, missing},
+		{"missing server certificate", []string{"--tls-server-cert-file=" + missing, "--tls-server-key-file=" + missing}, missing},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stdout, stderr, code := run(t, append([]string{"--debug=false"}, tt.args...)...)
+			lines := strings.Split(strings.TrimSuffix(stderr, "\n"), "\n")
+			if code != 1 || stdout != "" || len(lines) != 2 || !strings.Contains(lines[0], banner) {
+				t.Fatalf("startup returned %d, stdout %q, stderr %q", code, stdout, stderr)
+			}
+			var entry struct{ Level, Msg string }
+			if err := json.Unmarshal([]byte(lines[1]), &entry); err != nil || entry.Level != "fatal" || !strings.Contains(entry.Msg, tt.want) {
+				t.Errorf("expected fatal log containing %q, got %q", tt.want, lines[1])
+			}
+		})
 	}
 }
 

@@ -2,7 +2,11 @@ package log
 
 import (
 	"bytes"
+	"encoding/json"
+	"flag"
 	"log/slog"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +54,50 @@ func TestDisabledDebugSkipsFormatting(t *testing.T) {
 	Debugf("value=%s", &value)
 	if value.calls != 0 || buf.Len() != 0 {
 		t.Errorf("disabled message formatted %d times, output %q", value.calls, buf.String())
+	}
+}
+
+func TestFormattedLogging(t *testing.T) {
+	var buf bytes.Buffer
+	t.Cleanup(Configure(&buf, slog.LevelInfo, "txt"))
+	Debugf("filtered")
+	Infof("port %d", 6379)
+	Warnf("retry %d", 2)
+	Errorf("dial %s", "failed")
+
+	want := []string{
+		`level=info msg="port 6379"`,
+		`level=warning msg="retry 2"`,
+		`level=error msg="dial failed"`,
+	}
+	lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+	if len(lines) != len(want) {
+		t.Fatalf("got %d lines, want %d: %q", len(lines), len(want), lines)
+	}
+	for i, line := range lines {
+		_, got, _ := strings.Cut(line, " ")
+		if got != want[i] {
+			t.Errorf("line %d: got %q, want %q", i, got, want[i])
+		}
+	}
+}
+
+func TestFatalf(t *testing.T) {
+	if flag.Arg(0) == "fatal" {
+		Configure(os.Stderr, slog.LevelError, "json")
+		Fatalf("bad port %d", -1)
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestFatalf$", "--", "fatal")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 {
+		t.Fatalf("want exit status 1, got %v", err)
+	}
+	var entry struct{ Level, Msg string }
+	if err := json.Unmarshal(stderr.Bytes(), &entry); err != nil || entry.Level != "fatal" || entry.Msg != "bad port -1" {
+		t.Fatalf("unexpected fatal log: %q", stderr.String())
 	}
 }
 
