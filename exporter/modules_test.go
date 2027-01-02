@@ -2,7 +2,6 @@ package exporter
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 
@@ -15,7 +14,7 @@ func testModuleMetrics(t *testing.T, addr string, wantedMetrics []string) {
 
 	for _, inclModules := range []bool{true, false} {
 		t.Run(fmt.Sprintf("inclModulesMetrics:%t", inclModules), func(t *testing.T) {
-			e, _ := NewRedisExporter(addr, Options{Namespace: "test", InclModulesMetrics: inclModules})
+			e := newTestExporter(t, addr, Options{Namespace: "test", InclModulesMetrics: inclModules})
 
 			chM := make(chan prometheus.Metric)
 			go func() {
@@ -46,11 +45,7 @@ func testModuleMetrics(t *testing.T, addr string, wantedMetrics []string) {
 }
 
 func TestModulesv80(t *testing.T) {
-	if os.Getenv("TEST_REDIS8_URI") == "" {
-		t.Skipf("TEST_REDIS8_URI not set - skipping")
-	}
-
-	testModuleMetrics(t, os.Getenv("TEST_REDIS8_URI"), []string{
+	testModuleMetrics(t, requireTestURI(t, "TEST_REDIS8_URI"), []string{
 		"module_info",
 		"search_number_of_indexes",
 		"search_number_of_active_indexes",
@@ -63,11 +58,7 @@ func TestModulesv80(t *testing.T) {
 }
 
 func TestModulesValkey(t *testing.T) {
-	if os.Getenv("TEST_VALKEY9_BUNDLE_URI") == "" {
-		t.Skipf("TEST_VALKEY9_BUNDLE_URI not set - skipping")
-	}
-
-	testModuleMetrics(t, os.Getenv("TEST_VALKEY9_BUNDLE_URI"), []string{
+	testModuleMetrics(t, requireTestURI(t, "TEST_VALKEY9_BUNDLE_URI"), []string{
 		"module_info",
 		"search_number_of_indexes",
 		"bf_bloom_total_memory_bytes",
@@ -132,10 +123,7 @@ func TestModuleVectorMetrics(t *testing.T) {
 		{"search_vector_registry_shared_externally_errors", "search_vector_registry_shared_externally_errors", true},
 	} {
 		t.Run(tt.field, func(t *testing.T) {
-			e, err := NewRedisExporter("", Options{Namespace: "test"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			e := newTestExporter(t, "", Options{Namespace: "test"})
 			for _, value := range []int{1, 0} {
 				conn := &queuedRedisConn{replies: []redisReply{{value: []byte(fmt.Sprintf("# Modules\r\n%s:%d\r\n", tt.field, value))}}}
 				ch := make(chan prometheus.Metric, 1)

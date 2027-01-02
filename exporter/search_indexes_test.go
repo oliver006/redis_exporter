@@ -1,8 +1,8 @@
 package exporter
 
 import (
+	"maps"
 	"math"
-	"os"
 	"strings"
 	"testing"
 
@@ -29,11 +29,8 @@ func setupSearchIndex(t *testing.T, addr string) error {
 }
 
 func TestExtractSearchIndexesMetrics(t *testing.T) {
-	testRedis8URI := os.Getenv("TEST_REDIS8_URI")
-	testValkey9BundleURI := os.Getenv("TEST_VALKEY9_BUNDLE_URI")
-	if testRedis8URI == "" || testValkey9BundleURI == "" {
-		t.Skipf("TEST_REDIS8_URI or TEST_VALKEY9_BUNDLE_URI aren't set - skipping")
-	}
+	testRedis8URI := requireTestURI(t, "TEST_REDIS8_URI")
+	testValkey9BundleURI := requireTestURI(t, "TEST_VALKEY9_BUNDLE_URI")
 	if err := setupSearchIndex(t, testRedis8URI); err != nil {
 		t.Fatalf("couldn't create search index in TEST_REDIS8_URI (%s), err: %s ", testRedis8URI, err)
 	}
@@ -53,7 +50,7 @@ func TestExtractSearchIndexesMetrics(t *testing.T) {
 	}
 
 	for _, tst := range tsts {
-		e, _ := NewRedisExporter(tst.addr, Options{Namespace: "test", InclSearchIndexesMetrics: tst.inclSearchIndexesMetrics})
+		e := newTestExporter(t, tst.addr, Options{Namespace: "test", InclSearchIndexesMetrics: tst.inclSearchIndexesMetrics})
 
 		chM := make(chan prometheus.Metric)
 		go func() {
@@ -143,10 +140,7 @@ func TestExtractSearchIndexesMetricsNaNAverages(t *testing.T) {
 	*/
 	for _, nan := range []string{"-nan", "nan"} {
 		t.Run(nan, func(t *testing.T) {
-			e, err := NewRedisExporter("", Options{Namespace: "test", InclSearchIndexesMetrics: true})
-			if err != nil {
-				t.Fatalf("NewRedisExporter() err: %s", err)
-			}
+			e := newTestExporter(t, "", Options{Namespace: "test", InclSearchIndexesMetrics: true})
 
 			conn := &queuedRedisConn{replies: []redisReply{
 				{value: []any{[]byte("empty_idx")}}, // FT._LIST
@@ -206,5 +200,40 @@ func TestExtractSearchIndexesMetricsNaNAverages(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestExtractSearchIndexesMetricsSkipsFailingIndex(t *testing.T) {
+	/*
+		FT._LIST of valkey-search returns all indexes, but FT.INFO fails for those
+		with key prefixes that the user isn't allowed to read.
+	*/
+	e := newTestExporter(t, "", Options{Namespace: "test", InclSearchIndexesMetrics: true})
+
+	conn := &queuedRedisConn{replies: []redisReply{
+		{value: []any{[]byte("idx_1"), []byte("idx_denied"), []byte("idx_2")}}, // FT._LIST
+		{value: []any{[]byte("index_name"), []byte("idx_1"), []byte("num_docs"), []byte("1")}},
+		{err: redis.Error("NOPERM The user does not have permission to access the key prefix")},
+		{value: []any{[]byte("index_name"), []byte("idx_2"), []byte("num_docs"), []byte("2")}},
+	}}
+
+	ch := make(chan prometheus.Metric, 100)
+	e.extractSearchIndexesMetrics(ch, conn)
+	close(ch)
+
+	got := map[string]float64{}
+	for m := range ch {
+		if !strings.Contains(m.Desc().String(), "\"test_search_index_num_docs\"") {
+			continue
+		}
+		d := &dto.Metric{}
+		if err := m.Write(d); err != nil {
+			t.Fatalf("metric.Write() err: %s", err)
+		}
+		got[d.GetLabel()[0].GetValue()] = d.GetGauge().GetValue()
+	}
+
+	if want := map[string]float64{"idx_1": 1, "idx_2": 2}; !maps.Equal(got, want) {
+		t.Errorf("search_index_num_docs = %v, want %v", got, want)
 	}
 }

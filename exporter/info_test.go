@@ -3,7 +3,6 @@ package exporter
 import (
 	"fmt"
 	"math"
-	"net/http/httptest"
 	"os"
 	"reflect"
 	"regexp"
@@ -93,10 +92,7 @@ func TestExtractInfoKeyspaceMetrics(t *testing.T) {
 
 	for _, tst := range tests {
 		t.Run(tst.name, func(t *testing.T) {
-			e, err := NewRedisExporter("unix:///tmp/doesnt.matter", Options{Namespace: "test"})
-			if err != nil {
-				t.Fatalf("NewRedisExporter() error = %v", err)
-			}
+			e := newTestExporter(t, "", Options{Namespace: "test"})
 
 			ch := make(chan prometheus.Metric)
 			go func() {
@@ -133,10 +129,7 @@ func TestExtractInfoThreadsMetrics(t *testing.T) {
 		"test_io_thread_writes_processed_total": {"0": 3, "1": 6},
 	}
 
-	e, err := NewRedisExporter("unix:///tmp/doesnt.matter", Options{Namespace: "test"})
-	if err != nil {
-		t.Fatalf("NewRedisExporter() error = %v", err)
-	}
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 
 	got := collectThreadMetrics(t, e, info)
 
@@ -168,10 +161,7 @@ func TestExtractInfoThreadsMetricsSkipsMalformedEntries(t *testing.T) {
 		"test_io_thread_writes_processed_total": {"0": 3, "1": 6},
 	}
 
-	e, err := NewRedisExporter("unix:///tmp/doesnt.matter", Options{Namespace: "test"})
-	if err != nil {
-		t.Fatalf("NewRedisExporter() error = %v", err)
-	}
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 
 	got := collectThreadMetrics(t, e, info)
 
@@ -250,15 +240,9 @@ func collectThreadMetrics(t *testing.T, e *Exporter, info string) map[string]map
 func TestLiveThreadsMetricsOnMultiThreadRedis(t *testing.T) {
 	// The instance is the redis8-io-threads service of docker-compose.yml;
 	// CI sets the variable to the port that service publishes.
-	addr := os.Getenv("TEST_REDIS_IO_THREADS_URI")
-	if addr == "" {
-		t.Skipf("TEST_REDIS_IO_THREADS_URI not set - skipping")
-	}
+	addr := requireTestURI(t, "TEST_REDIS_IO_THREADS_URI")
 
-	e, err := NewRedisExporter(addr, Options{Namespace: "test"})
-	if err != nil {
-		t.Fatalf("NewRedisExporter() error = %v", err)
-	}
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
 
 	c, err := e.connectToRedis()
 	if err != nil {
@@ -275,9 +259,7 @@ func TestLiveThreadsMetricsOnMultiThreadRedis(t *testing.T) {
 		t.Fatalf("expected a Redis with several IO threads, got %d:\n%s", len(threads), info)
 	}
 
-	ts := httptest.NewServer(e)
-	defer ts.Close()
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 
 	for _, match := range threads {
 		thread := match[1]
@@ -308,15 +290,9 @@ func TestLiveKeyspaceExpiringItemsMetric(t *testing.T) {
 
 	for _, tst := range tests {
 		t.Run(tst.name, func(t *testing.T) {
-			addr := os.Getenv(tst.env)
-			if addr == "" {
-				t.Skipf("%s not set - skipping", tst.env)
-			}
+			addr := requireTestURI(t, tst.env)
 
-			e, err := NewRedisExporter(addr, Options{Namespace: "test"})
-			if err != nil {
-				t.Fatalf("NewRedisExporter() error = %v", err)
-			}
+			e := newTestExporter(t, addr, Options{Namespace: "test"})
 			c, err := e.connectToRedis()
 			if err != nil {
 				t.Fatalf("connectToRedis() error = %v", err)
@@ -351,9 +327,7 @@ func TestLiveKeyspaceExpiringItemsMetric(t *testing.T) {
 				t.Fatalf("INFO KEYSPACE missing %s=1:\n%s", tst.sourceField, info)
 			}
 
-			ts := httptest.NewServer(e)
-			defer ts.Close()
-			body := downloadURL(t, ts.URL+"/metrics")
+			body := scrapeMetrics(t, e)
 			if want := `test_db_keys_with_expiring_items{db="db15"} 1`; !strings.Contains(body, want) {
 				t.Errorf("missing metric %q:\n%s", want, body)
 			}
@@ -402,8 +376,8 @@ func TestParseConnectedSlaveString(t *testing.T) {
 }
 
 func TestCommandStats(t *testing.T) {
-	defaultAddr := os.Getenv("TEST_REDIS_URI")
-	e := getTestExporterWithAddr(defaultAddr)
+	defaultAddr := requireTestURI(t, "TEST_REDIS_URI")
+	e := newTestExporter(t, defaultAddr, Options{Namespace: "test"})
 	setupTestKeys(t, defaultAddr)
 
 	want := map[string]bool{"test_commands_duration_seconds_total": false, "test_commands_total": false}
@@ -413,7 +387,7 @@ func TestCommandStats(t *testing.T) {
 	redisSixTwoAddr := os.Getenv("TEST_REDIS6_URI")
 	if redisSixTwoAddr != "" {
 		// Since Redis v6.2 we should expect extra failed calls and rejected calls
-		e = getTestExporterWithAddr(redisSixTwoAddr)
+		e = newTestExporter(t, redisSixTwoAddr, Options{Namespace: "test"})
 		setupTestKeys(t, redisSixTwoAddr)
 
 		want = map[string]bool{"test_commands_duration_seconds_total": false, "test_commands_total": false, "commands_failed_calls_total": false, "commands_rejected_calls_total": false, "errors_total": false}
@@ -423,10 +397,7 @@ func TestCommandStats(t *testing.T) {
 }
 
 func TestValkeyClusterInfoMetricsNotDuplicated(t *testing.T) {
-	e, err := NewRedisExporter("unix:///tmp/doesnt.matter", Options{Namespace: "test"})
-	if err != nil {
-		t.Fatalf("NewRedisExporter() err: %s", err)
-	}
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 
 	clusterInfo := "cluster_state:ok\r\ncluster_slots_assigned:16384\r\n"
 	infoAll := "# Cluster\r\ncluster_enabled:1\r\n# Cluster Info\r\n" + clusterInfo
@@ -480,22 +451,16 @@ func commandStatsCheck(t *testing.T, e *Exporter, want map[string]bool) {
 }
 
 func TestInclMetricsForEmptyDatabases(t *testing.T) {
-	addr := os.Getenv("TEST_REDIS_URI")
-	if addr == "" {
-		t.Skipf("TEST_REDIS_URI not set - skipping")
-	}
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 
 	for _, inclMetrics := range []bool{true, false} {
 		t.Run(fmt.Sprintf("inclMetrics:%t", inclMetrics), func(t *testing.T) {
-			e, _ := NewRedisExporter(addr,
-				Options{
-					Namespace:                    "test",
-					InclMetricsForEmptyDatabases: inclMetrics,
-				})
-			ts := httptest.NewServer(e)
-			defer ts.Close()
+			e := newTestExporter(t, addr, Options{
+				Namespace:                    "test",
+				InclMetricsForEmptyDatabases: inclMetrics,
+			})
 
-			body := downloadURL(t, ts.URL+"/metrics")
+			body := scrapeMetrics(t, e)
 			if inclMetrics {
 				if !strings.Contains(body, `test_db_keys{db="db10"} 0`) {
 					t.Errorf("Expected to find test_db_keys")
@@ -510,16 +475,10 @@ func TestInclMetricsForEmptyDatabases(t *testing.T) {
 }
 
 func TestClusterMaster(t *testing.T) {
-	if os.Getenv("TEST_VALKEY_CLUSTER_MASTER_URI") == "" {
-		t.Skipf("TEST_VALKEY_CLUSTER_MASTER_URI not set - skipping")
-	}
+	addr := requireTestURI(t, "TEST_VALKEY_CLUSTER_MASTER_URI")
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
 
-	addr := os.Getenv("TEST_VALKEY_CLUSTER_MASTER_URI")
-	e, _ := NewRedisExporter(addr, Options{Namespace: "test"})
-	ts := httptest.NewServer(e)
-	defer ts.Close()
-
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	log.Debugf("master - body: %s", body)
 	for _, want := range []string{
 		"test_instance_info{",
@@ -532,27 +491,22 @@ func TestClusterMaster(t *testing.T) {
 }
 
 func TestClusterSkipCheckKeysIfMaster(t *testing.T) {
-	uriMaster := os.Getenv("TEST_VALKEY_CLUSTER_MASTER_URI")
-	uriSlave := os.Getenv("TEST_VALKEY_CLUSTER_SLAVE_URI")
-	if uriMaster == "" || uriSlave == "" {
-		t.Skipf("TEST_VALKEY_CLUSTER_MASTER_URI or slave not set - skipping")
-	}
+	uriMaster := requireTestURI(t, "TEST_VALKEY_CLUSTER_MASTER_URI")
+	uriSlave := requireTestURI(t, "TEST_VALKEY_CLUSTER_SLAVE_URI")
 
 	setupTestKeysCluster(t, uriMaster)
 	defer deleteTestKeysCluster(t, uriMaster)
 
 	for _, uri := range []string{uriMaster, uriSlave} {
 		for _, skip := range []bool{true, false} {
-			e, _ := NewRedisExporter(
-				uri,
-				Options{Namespace: "test",
-					CheckKeys:                  TestKeyNameHll,
-					SkipCheckKeysForRoleMaster: skip,
-					IsCluster:                  true,
-				})
-			ts := httptest.NewServer(e)
+			e := newTestExporter(t, uri, Options{
+				Namespace:                  "test",
+				CheckKeys:                  TestKeyNameHll,
+				SkipCheckKeysForRoleMaster: skip,
+				IsCluster:                  true,
+			})
 
-			body := downloadURL(t, ts.URL+"/metrics")
+			body := scrapeMetrics(t, e)
 
 			expectedMetricPresent := true
 			if skip && uri == uriMaster {
@@ -572,23 +526,15 @@ func TestClusterSkipCheckKeysIfMaster(t *testing.T) {
 					t.Fatalf("should have skipped it but found it, body:\n%s", body)
 				}
 			}
-
-			ts.Close()
 		}
 	}
 }
 
 func TestClusterSlave(t *testing.T) {
-	if os.Getenv("TEST_VALKEY_CLUSTER_SLAVE_URI") == "" {
-		t.Skipf("TEST_VALKEY_CLUSTER_SLAVE_URI not set - skipping")
-	}
+	addr := requireTestURI(t, "TEST_VALKEY_CLUSTER_SLAVE_URI")
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
 
-	addr := os.Getenv("TEST_VALKEY_CLUSTER_SLAVE_URI")
-	e, _ := NewRedisExporter(addr, Options{Namespace: "test"})
-	ts := httptest.NewServer(e)
-	defer ts.Close()
-
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	log.Debugf("slave - body: %s", body)
 	for _, want := range []string{
 		"test_instance_info",
@@ -788,7 +734,7 @@ func TestParseCommandSlowlogStats(t *testing.T) {
 }
 
 func TestCommandStatsIgnoreMalformedSlowlogStats(t *testing.T) {
-	e := getTestExporterWithOptions(t, Options{Namespace: "test"})
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 	ch := make(chan prometheus.Metric, 8)
 	cmd, calls, usec := e.handleMetricsCommandStats(ch, "cmdstat_get", "calls=2,usec=10,usec_per_call=5.00,rejected_calls=0,failed_calls=0,slowlog_count=2")
 	close(ch)
@@ -804,10 +750,7 @@ func TestCommandStatsIgnoreMalformedSlowlogStats(t *testing.T) {
 }
 
 func TestRedisEightEightInfoMetrics(t *testing.T) {
-	e, err := NewRedisExporter("redis://localhost:6379", Options{Namespace: "test"})
-	if err != nil {
-		t.Fatalf("NewRedisExporter() err: %s", err)
-	}
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 	info := `# Clients
 active_clients:4
 # Stats
@@ -1041,10 +984,7 @@ func TestHandleMetricsLatencyStats(t *testing.T) {
 // instance_info must survive a Valkey 8.0 -> 8.1 upgrade that adds the new
 // valkey_release_stage INFO field between scrapes, without a restart.
 func TestInstanceInfoLabelsChangeBetweenScrapes(t *testing.T) {
-	e, err := NewRedisExporter("redis://localhost:6379", Options{Namespace: "test"})
-	if err != nil {
-		t.Fatalf("NewRedisExporter() err: %s", err)
-	}
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 	// force the lazy init of metricDescriptionLabels on the first scrape
 	e.metricDescriptionLabels = nil
 
@@ -1113,10 +1053,7 @@ func TestInstanceInfoModeCompatibilityAndAvailabilityZone(t *testing.T) {
 
 	for _, tst := range tests {
 		t.Run(tst.name, func(t *testing.T) {
-			e, err := NewRedisExporter("redis://localhost:6379", Options{Namespace: "test"})
-			if err != nil {
-				t.Fatalf("NewRedisExporter() err: %s", err)
-			}
+			e := newTestExporter(t, "", Options{Namespace: "test"})
 
 			ch := make(chan prometheus.Metric)
 			go func() {

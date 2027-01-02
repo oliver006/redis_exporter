@@ -3,7 +3,6 @@ package exporter
 import (
 	"fmt"
 	"math"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -18,10 +17,11 @@ const (
 )
 
 func TestLatencySpike(t *testing.T) {
-	e := getTestExporter(t)
+	addr := requireTestURI(t, "TEST_REDIS_URI")
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
 
-	setupLatency(t, os.Getenv("TEST_REDIS_URI"))
-	defer resetLatency(t, os.Getenv("TEST_REDIS_URI"))
+	setupLatency(t, addr)
+	defer resetLatency(t, addr)
 
 	chM := make(chan prometheus.Metric)
 	go func() {
@@ -46,7 +46,7 @@ func TestLatencySpike(t *testing.T) {
 		}
 	}
 
-	resetLatency(t, os.Getenv("TEST_REDIS_URI"))
+	resetLatency(t, addr)
 
 	chM = make(chan prometheus.Metric)
 	go func() {
@@ -111,10 +111,10 @@ func resetLatency(t *testing.T, addr string) error {
 }
 
 func TestLatencyHistogram(t *testing.T) {
-	addr := os.Getenv("TEST_REDIS_URI")
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 
 	// Since Redis 7.0.0 we should have latency histogram stats
-	e := getTestExporterWithAddr(addr)
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
 	setupTestKeys(t, addr)
 
 	want := map[string]bool{"commands_latencies_usec": false}
@@ -122,7 +122,7 @@ func TestLatencyHistogram(t *testing.T) {
 	deleteTestKeys(t, addr)
 }
 
-func TestExtractTotalUsecForCommand(t *testing.T) {
+func TestExtractTotalUsecs(t *testing.T) {
 	statsOutString := `# Commandstats
 cmdstat_testerr|1:calls=1,usec_per_call=5.00,rejected_calls=0,failed_calls=0
 cmdstat_testerr:calls=1,usec=2,usec_per_call=5.00,rejected_calls=0,failed_calls=0
@@ -157,18 +157,19 @@ latency_percentiles_usec_config|set:p50=23.039,p99=27.007,p99.9=27.007`
 		"FT.SEARCH":       900,
 	}
 
+	totals := extractTotalUsecs(statsOutString)
 	for cmd, expected := range testMap {
-		if res := extractTotalUsecForCommand(statsOutString, cmd); res != expected {
+		if res := totals[cmd]; res != expected {
 			t.Errorf("Incorrect usec extracted. Expected %d but got %d!", expected, res)
 		}
 	}
 }
 
 func TestLatencyStats(t *testing.T) {
-	redisSevenAddr := os.Getenv("TEST_REDIS_URI")
+	redisSevenAddr := requireTestURI(t, "TEST_REDIS_URI")
 
 	// Since Redis v7 we should have extended latency stats (summary of command latencies)
-	e := getTestExporterWithAddr(redisSevenAddr)
+	e := newTestExporter(t, redisSevenAddr, Options{Namespace: "test"})
 	setupTestKeys(t, redisSevenAddr)
 
 	want := map[string]bool{"latency_percentiles_usec": false}

@@ -2,10 +2,12 @@ package exporter
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -134,6 +136,9 @@ func NewRedisExporter(uri string, opts Options) (*Exporter, error) {
 
 	log.Debugf("NewRedisExporter = using redis uri: %s", uri)
 
+	if opts.MaxDistinctKeyGroups < 0 {
+		return nil, fmt.Errorf("max-distinct-key-groups must not be negative")
+	}
 	if opts.ExportClientIdleThreshold < 0 {
 		return nil, fmt.Errorf("export-client-idle-threshold must not be negative")
 	}
@@ -1086,13 +1091,13 @@ func (e *Exporter) scrapeRedisHost(ch chan<- prometheus.Metric) error {
 		e.extractSearchIndexesMetrics(ch, c)
 	}
 
-	if len(e.options.LuaScript) > 0 {
-		for filename, script := range e.options.LuaScript {
-			if err := e.extractLuaScriptMetrics(ch, c, filename, script); err != nil {
-				return err
-			}
+	// run all scripts even if one fails, in a stable order so the reported error doesn't change between scrapes
+	var scriptErr error
+	for _, filename := range slices.Sorted(maps.Keys(e.options.LuaScript)) {
+		if err := e.extractLuaScriptMetrics(ch, c, filename, e.options.LuaScript[filename]); err != nil && scriptErr == nil {
+			scriptErr = err
 		}
 	}
 
-	return nil
+	return scriptErr
 }

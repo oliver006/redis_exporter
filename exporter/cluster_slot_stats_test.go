@@ -2,8 +2,6 @@ package exporter
 
 import (
 	"fmt"
-	"net/http/httptest"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -131,10 +129,7 @@ func TestExtractClusterSlotStatsMetricsUnsupportedServer(t *testing.T) {
 		{"TEST_VALKEY9_URI", "cluster support disabled"},
 	} {
 		t.Run(tc.why, func(t *testing.T) {
-			uri := os.Getenv(tc.env)
-			if uri == "" {
-				t.Skipf("%s not set - skipping", tc.env)
-			}
+			uri := requireTestURI(t, tc.env)
 			c, err := redis.DialURL(strings.Replace(uri, "valkey://", "redis://", 1))
 			if err != nil {
 				t.Fatalf("dial %s: %v", uri, err)
@@ -152,10 +147,7 @@ func TestExtractClusterSlotStatsMetricsUnsupportedServer(t *testing.T) {
 }
 
 func TestClusterSlotStatsScrape(t *testing.T) {
-	uri := os.Getenv("TEST_VALKEY_CLUSTER_MASTER_URI")
-	if uri == "" {
-		t.Skipf("TEST_VALKEY_CLUSTER_MASTER_URI not set - skipping")
-	}
+	uri := requireTestURI(t, "TEST_VALKEY_CLUSTER_MASTER_URI")
 	c, err := redis.DialURL(uri)
 	if err != nil {
 		t.Fatalf("dial %s: %v", uri, err)
@@ -206,15 +198,14 @@ func TestClusterSlotStatsScrape(t *testing.T) {
 	slotLabel := strconv.Itoa(slot)
 	keyCountLine := fmt.Sprintf(`test_cluster_slot_key_count{slot="%s"} %d`, slotLabel, wantKeys)
 
-	scrape := func(incl bool) string {
-		e, _ := NewRedisExporter(uri, Options{Namespace: "test", InclClusterSlotStats: incl})
-		ts := httptest.NewServer(e)
-		defer ts.Close()
-		return downloadURL(t, ts.URL+"/metrics")
+	scrape := func(t *testing.T, incl bool) string {
+		t.Helper()
+		e := newTestExporter(t, uri, Options{Namespace: "test", InclClusterSlotStats: incl})
+		return scrapeMetrics(t, e)
 	}
 
 	t.Run("off by default", func(t *testing.T) {
-		if body := scrape(false); strings.Contains(body, "test_cluster_slot_") {
+		if body := scrape(t, false); strings.Contains(body, "test_cluster_slot_") {
 			t.Errorf("per-slot metrics exported without the option")
 		}
 	})
@@ -223,7 +214,7 @@ func TestClusterSlotStatsScrape(t *testing.T) {
 		if _, err := c.Do("CONFIG", "SET", "cluster-slot-stats-enabled", "no"); err != nil {
 			t.Fatal(err)
 		}
-		body := scrape(true)
+		body := scrape(t, true)
 		if !strings.Contains(body, keyCountLine) {
 			t.Errorf("missing %s", keyCountLine)
 		}
@@ -241,7 +232,7 @@ func TestClusterSlotStatsScrape(t *testing.T) {
 		if _, err := c.Do("CONFIG", "SET", "cluster-slot-stats-enabled", "yes"); err != nil {
 			t.Fatal(err)
 		}
-		body := scrape(true)
+		body := scrape(t, true)
 		for _, want := range []string{
 			keyCountLine,
 			fmt.Sprintf(`test_cluster_slot_cpu_usec_total{slot="%s"} `, slotLabel),

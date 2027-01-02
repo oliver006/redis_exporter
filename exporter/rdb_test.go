@@ -144,10 +144,7 @@ func TestExtractRdbFileSizeMetricDirectory(t *testing.T) {
 }
 
 func TestExtractRdbFileSizeMetricIntegration(t *testing.T) {
-	if os.Getenv("TEST_REDIS_URI") == "" {
-		t.Skipf("TEST_REDIS_URI not set - skipping")
-	}
-
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	tsts := []struct {
 		name       string
 		opt        Options
@@ -160,10 +157,7 @@ func TestExtractRdbFileSizeMetricIntegration(t *testing.T) {
 
 	for _, tst := range tsts {
 		t.Run(tst.name, func(t *testing.T) {
-			e, err := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), tst.opt)
-			if err != nil {
-				t.Fatalf("NewRedisExporter() failed: %s", err)
-			}
+			e := newTestExporter(t, addr, tst.opt)
 
 			ch := make(chan prometheus.Metric, 100)
 			go func() {

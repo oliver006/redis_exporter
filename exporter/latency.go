@@ -67,6 +67,8 @@ func (e *Exporter) extractLatencyHistogramMetrics(outChan chan<- prometheus.Metr
 		return
 	}
 
+	totalUsecs := extractTotalUsecs(infoAll)
+
 	for i := 0; i+1 < len(reply); i += 2 {
 		cmd, _ := redis.String(reply[i], nil)
 		details, _ := redis.Values(reply[i+1], nil)
@@ -86,30 +88,30 @@ func (e *Exporter) extractLatencyHistogramMetrics(outChan chan<- prometheus.Metr
 			buckets[usec] = count
 		}
 
-		totalUsecs := extractTotalUsecForCommand(infoAll, cmd)
-
 		e.createMetricDescription("commands_latencies_usec", []string{"cmd"})
-		e.registerConstHistogram(outChan, "commands_latencies_usec", totalCalls, float64(totalUsecs), buckets, cmd)
+		e.registerConstHistogram(outChan, "commands_latencies_usec", totalCalls, float64(totalUsecs[cmd]), buckets, cmd)
 	}
 }
 
-func extractTotalUsecForCommand(infoAll string, cmd string) uint64 {
-	total := uint64(0)
+// extractTotalUsecs returns the total usecs per command from the commandstats in infoAll.
+// The usecs of a subcommand such as "config|get" are also added to its container command "config".
+func extractTotalUsecs(infoAll string) map[string]uint64 {
+	totals := map[string]uint64{}
 
 	matches := extractUsecRegexp.FindAllStringSubmatch(infoAll, -1)
 	for _, match := range matches {
-		if match[1] != cmd && !strings.HasPrefix(match[1], cmd+"|") {
-			continue
-		}
-
 		usecs, err := strconv.ParseUint(match[2], 10, 0)
 		if err != nil {
 			log.Warnf("Unable to parse uint from string \"%s\": %v", match[2], err)
 			continue
 		}
 
-		total += usecs
+		cmd := match[1]
+		totals[cmd] += usecs
+		if container, _, ok := strings.Cut(cmd, "|"); ok {
+			totals[container] += usecs
+		}
 	}
 
-	return total
+	return totals
 }

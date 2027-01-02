@@ -1,229 +1,85 @@
 package exporter
 
 import (
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 )
 
+const samplePwdFile = "../contrib/sample-pwd-file.json"
+
 func TestLoadPwdFile(t *testing.T) {
-	for _, tst := range []struct {
-		name    string
-		pwdFile string
-		ok      bool
+	for _, tt := range []struct {
+		file    string
+		wantErr bool
 	}{
-		{
-			name:    "load-password-file-success",
-			pwdFile: "../contrib/sample-pwd-file.json",
-			ok:      true,
-		},
-		{
-			name:    "load-password-file-missing",
-			pwdFile: "non-existent.json",
-			ok:      false,
-		},
-		{
-			name:    "load-password-file-malformed",
-			pwdFile: "../contrib/sample-pwd-file.json-malformed",
-			ok:      false,
-		},
+		{samplePwdFile, false},
+		{"non-existent.json", true},
+		{samplePwdFile + "-malformed", true},
 	} {
-		t.Run(tst.name, func(t *testing.T) {
-			_, err := LoadPwdFile(tst.pwdFile)
-			if err == nil && !tst.ok {
-				t.Fatalf("Test Failed, result is not what we want")
-			}
-			if err != nil && tst.ok {
-				t.Fatalf("Test Failed, result is not what we want")
-			}
-		})
+		if _, err := LoadPwdFile(tt.file); (err != nil) != tt.wantErr {
+			t.Errorf("LoadPwdFile(%q) error = %v, wantErr %t", tt.file, err, tt.wantErr)
+		}
 	}
 }
 
 func TestPasswordMap(t *testing.T) {
-	pwdFile := "../contrib/sample-pwd-file.json"
-	passwordMap, err := LoadPwdFile(pwdFile)
+	passwords, err := LoadPwdFile(samplePwdFile)
 	if err != nil {
-		t.Fatalf("Test Failed, error: %v", err)
+		t.Fatal(err)
 	}
 
-	if len(passwordMap) == 0 {
-		t.Fatalf("Password map is empty - failing")
+	e := newTestExporter(t, "", Options{Namespace: "test", PasswordMap: passwords})
+	if pwd, ok := e.lookupPasswordInPasswordMap("redis://localhost:16380"); !ok || pwd != "redis-password" {
+		t.Error("expected the password from the sample file")
 	}
-
-	for _, tst := range []struct {
-		name string
-		addr string
-		want string
-	}{
-		{name: "password-hit", addr: "redis://localhost:16380", want: "redis-password"},
-		{name: "password-missed", addr: "Non-existent-redis-host", want: ""},
-	} {
-		t.Run(tst.name, func(t *testing.T) {
-			pwd := passwordMap[tst.addr]
-			if !strings.Contains(pwd, tst.want) {
-				t.Errorf("redis host: %s    password is not what we want", tst.addr)
-			}
-		})
+	if _, ok := e.lookupPasswordInPasswordMap("redis://missing:6379"); ok {
+		t.Error("found a password for a missing host")
 	}
 }
 
 func TestHTTPScrapeWithPasswordFile(t *testing.T) {
-	if os.Getenv("TEST_PWD_REDIS_URI") == "" {
-		t.Skipf("Skipping TestHTTPScrapeWithPasswordFile, missing env variables")
-	}
-
-	pwdFile := "../contrib/sample-pwd-file.json"
-	passwordMap, err := LoadPwdFile(pwdFile)
-	if err != nil {
-		t.Fatalf("Test Failed, error: %v", err)
-	}
-
-	if len(passwordMap) == 0 {
-		t.Fatalf("Password map is empty!")
-	}
-	for _, tst := range []struct {
-		name             string
-		addr             string
-		wants            []string
-		useWrongPassword bool
-		wantStatusCode   int
+	for _, tt := range []struct {
+		name          string
+		env           string
+		wrongPassword bool
+		want          []string
 	}{
-		{name: "scrape-pwd-file", addr: os.Getenv("TEST_PWD_REDIS_URI"), wants: []string{
-			"uptime_in_seconds",
-			"test_up 1",
-		}},
-		{name: "scrape-pwd-file-wrong-password", addr: "redis://localhost:16380", useWrongPassword: true, wants: []string{
-			"test_up 0",
-		}},
+		{"password", "TEST_PWD_REDIS_URI", false, []string{"uptime_in_seconds", "test_up 1"}},
+		{"username", "TEST_USER_PWD_REDIS_URI", false, []string{"uptime_in_seconds", "test_up 1"}},
+		{"wrong password", "TEST_PWD_REDIS_URI", true, []string{"WRONGPASS", "test_up 0"}},
 	} {
-		if tst.useWrongPassword {
-			passwordMap[tst.addr] = "wrong-password"
-		}
-		options := Options{
-			Namespace:   "test",
-			PasswordMap: passwordMap,
-			LuaScript: map[string][]byte{
-				"test.lua": []byte(`return {"a", "11", "b", "12", "c", "13"}`),
-			},
-		}
-		t.Run(tst.name, func(t *testing.T) {
-			e, _ := NewRedisExporter(tst.addr, options)
+		t.Run(tt.name, func(t *testing.T) {
+			u, err := url.Parse(requireTestURI(t, tt.env))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Keep the username, but force the scrape to get the password from the file.
+			username := u.User.Username()
+			u.User = nil
+			if username != "" {
+				u.User = url.User(username)
+			}
+			target := u.String()
+			passwords, err := LoadPwdFile(samplePwdFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.wrongPassword {
+				passwords[target] = "wrong-password"
+			}
+
+			e := newTestExporter(t, "", Options{Namespace: "test", PasswordMap: passwords})
 			ts := httptest.NewServer(e)
-
-			u := ts.URL
-			u += "/scrape"
-			v := url.Values{}
-			v.Add("target", tst.addr)
-
-			up, _ := url.Parse(u)
-			up.RawQuery = v.Encode()
-			u = up.String()
-
-			wantStatusCode := http.StatusOK
-			if tst.wantStatusCode != 0 {
-				wantStatusCode = tst.wantStatusCode
-			}
-
-			gotStatusCode, body := downloadURLWithStatusCode(t, u)
-
-			if gotStatusCode != wantStatusCode {
-				t.Fatalf("got status code: %d   wanted: %d", gotStatusCode, wantStatusCode)
-				return
-			}
-
-			// we can stop here if we expected a non-200 response
-			if wantStatusCode != http.StatusOK {
-				return
-			}
-
-			for _, want := range tst.wants {
+			defer ts.Close()
+			body := downloadURL(t, ts.URL+"/scrape?target="+url.QueryEscape(target), http.StatusOK)
+			for _, want := range tt.want {
 				if !strings.Contains(body, want) {
-					t.Errorf("url: %s    want metrics to include %q, have:\n%s", u, want, body)
-					break
+					t.Errorf("missing %q in scrape response:\n%s", want, body)
 				}
 			}
-			ts.Close()
-		})
-	}
-}
-
-func TestHTTPScrapeWithUsername(t *testing.T) {
-	if os.Getenv("TEST_USER_PWD_REDIS_URI") == "" {
-		t.Skipf("Skipping TestHTTPScrapeWithPasswordFile, missing env variables")
-	}
-
-	pwdFile := "../contrib/sample-pwd-file.json"
-	passwordMap, err := LoadPwdFile(pwdFile)
-	if err != nil {
-		t.Fatalf("Test Failed, error: %v", err)
-	}
-
-	if len(passwordMap) == 0 {
-		t.Fatalf("Password map is empty!")
-	}
-
-	// use provided uri but remove password before sending it over the wire
-	// after all, we want to test the lookup in the password map
-	u, err := url.Parse(os.Getenv("TEST_USER_PWD_REDIS_URI"))
-	u.User = url.User(u.User.Username())
-	uriWithUser := u.String()
-	uriWithUser = strings.Replace(uriWithUser, fmt.Sprintf(":@%s", u.Host), fmt.Sprintf("@%s", u.Host), 1)
-
-	for _, tst := range []struct {
-		name           string
-		addr           string
-		wants          []string
-		wantStatusCode int
-	}{
-		{
-			name:           "scrape-pwd-file",
-			wantStatusCode: http.StatusOK,
-			addr:           uriWithUser, wants: []string{
-				"uptime_in_seconds",
-				"test_up 1",
-			}},
-	} {
-		options := Options{
-			Namespace:   "test",
-			PasswordMap: passwordMap,
-		}
-		t.Run(tst.name, func(t *testing.T) {
-			e, _ := NewRedisExporter(tst.addr, options)
-			ts := httptest.NewServer(e)
-
-			u := ts.URL
-			u += "/scrape"
-			v := url.Values{}
-			v.Add("target", tst.addr)
-
-			up, _ := url.Parse(u)
-			up.RawQuery = v.Encode()
-			u = up.String()
-
-			gotStatusCode, body := downloadURLWithStatusCode(t, u)
-
-			if gotStatusCode != tst.wantStatusCode {
-				t.Fatalf("got status code: %d   wanted: %d", gotStatusCode, tst.wantStatusCode)
-				return
-			}
-
-			// we can stop here if we expected a non-200 response
-			if tst.wantStatusCode != http.StatusOK {
-				return
-			}
-
-			for _, want := range tst.wants {
-				if !strings.Contains(body, want) {
-					t.Errorf("url: %s    want metrics to include %q, have:\n%s", u, want, body)
-					break
-				}
-			}
-			ts.Close()
 		})
 	}
 }

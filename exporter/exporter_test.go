@@ -10,7 +10,6 @@ package exporter
 
 import (
 	"fmt"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -66,27 +65,22 @@ var (
 	TestKeyNameHll          = "test-hll"
 )
 
-func getTestExporter(t *testing.T) *Exporter {
-	return getTestExporterWithOptions(t, Options{Namespace: "test"})
-}
-
-func getTestExporterWithOptions(t *testing.T, opt Options) *Exporter {
-	addr := os.Getenv("TEST_REDIS_URI")
-	if addr == "" {
-		t.Skip("missing env var TEST_REDIS_URI")
+func newTestExporter(t *testing.T, addr string, opts Options) *Exporter {
+	t.Helper()
+	e, err := NewRedisExporter(addr, opts)
+	if err != nil {
+		t.Fatalf("NewRedisExporter() failed: %v", err)
 	}
-	e, _ := NewRedisExporter(addr, opt)
 	return e
 }
 
-func getTestExporterWithAddr(addr string) *Exporter {
-	e, _ := NewRedisExporter(addr, Options{Namespace: "test"})
-	return e
-}
-
-func getTestExporterWithAddrAndOptions(addr string, opt Options) *Exporter {
-	e, _ := NewRedisExporter(addr, opt)
-	return e
+func requireTestURI(t *testing.T, env string) string {
+	t.Helper()
+	addr := os.Getenv(env)
+	if addr == "" {
+		t.Skipf("%s is not set", env)
+	}
+	return addr
 }
 
 func setupKeys(t *testing.T, c redis.Conn, dbNum string) error {
@@ -300,7 +294,7 @@ func deleteTestKeys(t *testing.T, addr string) error {
 }
 
 func deleteTestKeysCluster(t *testing.T, addr string) error {
-	e, _ := NewRedisExporter(addr, Options{})
+	e := newTestExporter(t, addr, Options{})
 	c, err := e.connectToRedisCluster()
 	if err != nil {
 		t.Errorf("couldn't setup redis CLUSTER, err: %s ", err)
@@ -316,23 +310,21 @@ func deleteTestKeysCluster(t *testing.T, addr string) error {
 }
 
 func TestIncludeSystemMemoryMetric(t *testing.T) {
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	for _, inc := range []bool{false, true} {
-		e, _ := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test", InclSystemMetrics: inc})
-		ts := httptest.NewServer(e)
+		e := newTestExporter(t, addr, Options{Namespace: "test", InclSystemMetrics: inc})
 
-		body := downloadURL(t, ts.URL+"/metrics")
+		body := scrapeMetrics(t, e)
 		if inc && !strings.Contains(body, "total_system_memory_bytes") {
 			t.Errorf("want metrics to include total_system_memory_bytes, have:\n%s", body)
 		} else if !inc && strings.Contains(body, "total_system_memory_bytes") {
 			t.Errorf("did NOT want metrics to include total_system_memory_bytes, have:\n%s", body)
 		}
-
-		ts.Close()
 	}
 }
 
 func TestDescribeEmitsMappedMetricsOnce(t *testing.T) {
-	e := getTestExporterWithOptions(t, Options{Namespace: "test"})
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 	ch := make(chan *prometheus.Desc, 1000)
 	e.Describe(ch)
 	close(ch)
@@ -356,70 +348,56 @@ func TestDescribeEmitsMappedMetricsOnce(t *testing.T) {
 	}
 }
 
-func TestConfigMetricsArrayValues(t *testing.T) {
+func TestParseConfigArrayValues(t *testing.T) {
 	for _, tc := range []struct {
-		name, reply, want string
+		name    string
+		value   []any
+		want    string
+		present bool
 	}{
-		{"empty", "*0\r\n", `test_config_key_value{key="tls-allowlist",value=""} 1`},
-		{"populated", "*2\r\n$3\r\none\r\n$3\r\ntwo\r\n", `test_config_key_value{key="tls-allowlist",value="one,two"} 1`},
-		{"mixed", "*2\r\n$3\r\none\r\n:2\r\n", ""},
+		{"empty", []any{}, "", true},
+		{"populated", []any{[]byte("one"), []byte("two")}, "one,two", true},
+		{"mixed", []any{[]byte("one"), int64(2)}, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			addr := startClusterDatabaseServer(t, func(args []string, _ *int, _ *bool, _ string) string {
-				switch args[0] {
-				case "INFO":
-					return "+redis_version:7.0.0\r\n"
-				case "CONFIG":
-					return "*6\r\n$10\r\nmaxclients\r\n$3\r\n100\r\n" +
-						"$13\r\ntls-allowlist\r\n" + tc.reply +
-						"$9\r\nmaxmemory\r\n$4\r\n1024\r\n"
-				default:
-					return "*0\r\n"
-				}
-			})
-			e, err := NewRedisExporter("redis://"+addr, Options{Namespace: "test", InclConfigMetrics: true})
+			config, err := parseConfig([]any{
+				[]byte("maxclients"), []byte("100"),
+				[]byte("tls-allowlist"), tc.value,
+				[]byte("maxmemory"), []byte("1024"),
+			}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			ts := httptest.NewServer(e)
-			defer ts.Close()
-
-			body := downloadURL(t, ts.URL+"/metrics")
-			for _, want := range []string{"test_config_maxclients 100", "test_config_maxmemory 1024"} {
-				if !strings.Contains(body, want+"\n") {
-					t.Errorf("missing %s", want)
-				}
+			if got, ok := config["tls-allowlist"]; got != tc.want || ok != tc.present {
+				t.Errorf("tls-allowlist = %q, %t; want %q, %t", got, ok, tc.want, tc.present)
 			}
-			if tc.want == "" {
-				if strings.Contains(body, "tls-allowlist") {
-					t.Error("unexpected metric for mixed array")
-				}
-			} else if !strings.Contains(body, tc.want+"\n") {
-				t.Errorf("missing %s", tc.want)
+			if config["maxclients"] != "100" || config["maxmemory"] != "1024" {
+				t.Errorf("lost config entries around array: %v", config)
 			}
 		})
 	}
 }
 
 func TestIncludeConfigMetrics(t *testing.T) {
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	for _, inc := range []bool{false, true} {
-		e, _ := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test", InclConfigMetrics: inc})
-		ts := httptest.NewServer(e)
+		e := newTestExporter(t, addr, Options{Namespace: "test", InclConfigMetrics: inc})
 
 		what := `test_config_key_value{key="appendonly",value="no"}`
 
-		body := downloadURL(t, ts.URL+"/metrics")
+		body := scrapeMetrics(t, e)
 		if inc && !strings.Contains(body, what) {
 			t.Errorf("want metrics to include test_config_key_value, have:\n%s", body)
 		} else if !inc && strings.Contains(body, what) {
 			t.Errorf("did NOT want metrics to include test_config_key_value, have:\n%s", body)
 		}
-
-		ts.Close()
 	}
 }
 
 func TestClientOutputBufferLimitMetrics(t *testing.T) {
+	addr := requireTestURI(t, "TEST_REDIS_URI")
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
+	body := scrapeMetrics(t, e)
 	for _, class := range []string{
 		`normal`,
 		`pubsub`,
@@ -430,22 +408,12 @@ func TestClientOutputBufferLimitMetrics(t *testing.T) {
 			`soft`,
 		} {
 			want := fmt.Sprintf("%s{class=\"%s\",limit=\"%s\"}", "config_client_output_buffer_limit_bytes", class, limit)
-			e, _ := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test"})
-			ts := httptest.NewServer(e)
-
-			body := downloadURL(t, ts.URL+"/metrics")
-
 			if !strings.Contains(body, want) {
 				t.Errorf("want metrics to include %s, have:\n%s", want, body)
 			}
 		}
 
 		want := fmt.Sprintf("%s{class=\"%s\",limit=\"soft\"}", "config_client_output_buffer_limit_overcome_seconds", class)
-		e, _ := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test"})
-		ts := httptest.NewServer(e)
-
-		body := downloadURL(t, ts.URL+"/metrics")
-
 		if !strings.Contains(body, want) {
 			t.Errorf("want metrics to include %s, have:\n%s", want, body)
 		}
@@ -453,11 +421,10 @@ func TestClientOutputBufferLimitMetrics(t *testing.T) {
 }
 
 func TestConfigReplBacklogSizeMetric(t *testing.T) {
-	e := getTestExporter(t)
-	ts := httptest.NewServer(e)
-	defer ts.Close()
+	addr := requireTestURI(t, "TEST_REDIS_URI")
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
 
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 
 	want := "test_config_repl_backlog_size "
 	if !strings.Contains(body, want) {
@@ -466,27 +433,25 @@ func TestConfigReplBacklogSizeMetric(t *testing.T) {
 }
 
 func TestExcludeConfigMetricsViaCONFIGCommand(t *testing.T) {
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	for _, inc := range []bool{false, true} {
-		e, _ := NewRedisExporter(os.Getenv("TEST_REDIS_URI"),
-			Options{
-				Namespace:         "test",
-				ConfigCommandName: "-",
-				InclConfigMetrics: inc})
-		ts := httptest.NewServer(e)
+		e := newTestExporter(t, addr, Options{
+			Namespace:         "test",
+			ConfigCommandName: "-",
+			InclConfigMetrics: inc,
+		})
 
 		what := `test_config_key_value{key="appendonly",value="no"}`
 
-		body := downloadURL(t, ts.URL+"/metrics")
+		body := scrapeMetrics(t, e)
 		if strings.Contains(body, what) {
 			t.Fatalf("found test_config_key_value but should have skipped CONFIG call")
 		}
-
-		ts.Close()
 	}
 }
 
 func TestNonExistingHost(t *testing.T) {
-	e, _ := NewRedisExporter("unix:///tmp/doesnt.exist", Options{Namespace: "test"})
+	e := newTestExporter(t, "unix:///tmp/doesnt.exist", Options{Namespace: "test"})
 
 	chM := make(chan prometheus.Metric)
 	go func() {
@@ -526,56 +491,47 @@ func TestNonExistingHost(t *testing.T) {
 }
 
 func TestKeysReset(t *testing.T) {
-	e, _ := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test", CheckSingleKeys: dbNumStrFull + "=" + testKeys[0]})
-	ts := httptest.NewServer(e)
-	defer ts.Close()
+	addr := requireTestURI(t, "TEST_REDIS_URI")
+	e := newTestExporter(t, addr, Options{Namespace: "test", CheckSingleKeys: dbNumStrFull + "=" + testKeys[0]})
 
-	setupTestKeys(t, os.Getenv("TEST_REDIS_URI"))
-	defer deleteTestKeys(t, os.Getenv("TEST_REDIS_URI"))
+	setupTestKeys(t, addr)
+	defer deleteTestKeys(t, addr)
 
-	body := downloadURL(t, ts.URL+"/metrics")
+	body := scrapeMetrics(t, e)
 	if !strings.Contains(body, testKeys[0]) {
 		t.Errorf("Did not find key %q\n%s", testKeys[0], body)
 	}
 
-	deleteTestKeys(t, os.Getenv("TEST_REDIS_URI"))
+	deleteTestKeys(t, addr)
 
-	body = downloadURL(t, ts.URL+"/metrics")
+	body = scrapeMetrics(t, e)
 	if !strings.Contains(body, testKeys[0]) {
 		t.Errorf("Key %q (from check-single-keys) should be available in metrics with default value 0\n%s", testKeys[0], body)
 	}
 }
 
 func TestRedisMetricsOnly(t *testing.T) {
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	for _, inc := range []bool{false, true} {
 		r := prometheus.NewRegistry()
-		e, err := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test", Registry: r, RedisMetricsOnly: inc})
-		if err != nil {
-			t.Fatalf(`error when creating exporter with registry: %s`, err)
-		}
-		ts := httptest.NewServer(e)
+		e := newTestExporter(t, addr, Options{Namespace: "test", Registry: r, RedisMetricsOnly: inc})
 
-		body := downloadURL(t, ts.URL+"/metrics")
+		body := scrapeMetrics(t, e)
 		if inc && strings.Contains(body, "exporter_build_info") {
 			t.Errorf("want metrics to include exporter_build_info, have:\n%s", body)
 		} else if !inc && !strings.Contains(body, "exporter_build_info") {
 			t.Errorf("did NOT want metrics to include exporter_build_info, have:\n%s", body)
 		}
-
-		ts.Close()
 	}
 }
 
 func TestRedisAppendInstanceRoleLabel(t *testing.T) {
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	for _, inc := range []bool{false, true} {
 		r := prometheus.NewRegistry()
-		e, err := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test", Registry: r, AppendInstanceRoleLabel: inc})
-		if err != nil {
-			t.Fatalf(`error when creating exporter with registry: %s`, err)
-		}
-		ts := httptest.NewServer(e)
+		e := newTestExporter(t, addr, Options{Namespace: "test", Registry: r, AppendInstanceRoleLabel: inc})
 
-		body := downloadURL(t, ts.URL+"/metrics")
+		body := scrapeMetrics(t, e)
 		if inc && !strings.Contains(body, "instance_role") {
 			t.Errorf("want metrics to include instance_role label, have:\n%s", body)
 		} else if inc && strings.Contains(body, "instance_role=\"\"") {
@@ -583,20 +539,18 @@ func TestRedisAppendInstanceRoleLabel(t *testing.T) {
 		} else if !inc && strings.Contains(body, "instance_role") {
 			t.Errorf("did NOT want metrics to include instance_role label, have:\n%s", body)
 		}
-
-		ts.Close()
 	}
 }
 
 func TestConnectionDurations(t *testing.T) {
+	addr := requireTestURI(t, "TEST_REDIS_URI")
 	metric1 := "exporter_last_scrape_ping_time_seconds"
 	metric2 := "exporter_last_scrape_connect_time_seconds"
 
 	for _, inclPing := range []bool{false, true} {
-		e, _ := NewRedisExporter(os.Getenv("TEST_REDIS_URI"), Options{Namespace: "test", PingOnConnect: inclPing})
-		ts := httptest.NewServer(e)
+		e := newTestExporter(t, addr, Options{Namespace: "test", PingOnConnect: inclPing})
 
-		body := downloadURL(t, ts.URL+"/metrics")
+		body := scrapeMetrics(t, e)
 		if inclPing && !strings.Contains(body, metric1) {
 			t.Fatalf("want metrics to include %s, have:\n%s", metric1, body)
 		} else if !inclPing && strings.Contains(body, metric1) {
@@ -607,31 +561,23 @@ func TestConnectionDurations(t *testing.T) {
 		if !strings.Contains(body, metric2) {
 			t.Fatalf("want metrics to include %s, have:\n%s", metric2, body)
 		}
-		ts.Close()
 	}
 }
 
 func TestKeyDbMetrics(t *testing.T) {
-	if os.Getenv("TEST_KEYDB01_URI") == "" {
-		t.Skipf("Skipping due to missing TEST_KEYDB01_URI")
-	}
+	addr := requireTestURI(t, "TEST_KEYDB01_URI")
+	setupTestKeys(t, addr)
+	defer deleteTestKeys(t, addr)
 
-	setupTestKeys(t, os.Getenv("TEST_KEYDB01_URI"))
-	defer deleteTestKeys(t, os.Getenv("TEST_KEYDB01_URI"))
-
+	e := newTestExporter(t, addr, Options{Namespace: "test"})
+	body := scrapeMetrics(t, e)
 	for _, want := range []string{
 		`test_db_keys_cached`,
 		`test_storage_provider_read_hits`,
 	} {
-		e, _ := NewRedisExporter(os.Getenv("TEST_KEYDB01_URI"), Options{Namespace: "test"})
-		ts := httptest.NewServer(e)
-
-		body := downloadURL(t, ts.URL+"/metrics")
 		if !strings.Contains(body, want) {
 			t.Errorf("want metrics to include %s, have:\n%s", want, body)
 		}
-
-		ts.Close()
 	}
 }
 
@@ -1044,7 +990,7 @@ cluster_enabled:0
 db0:keys=25472026,expires=24849338,avg_ttl=672182855,subexpiry=0
 db1:keys=18,expires=13,avg_ttl=145372776312,subexpiry=0
 `
-	e, _ := NewRedisExporter("unix:///tmp/doesnt.matter", Options{Namespace: "test"})
+	e := newTestExporter(t, "", Options{Namespace: "test"})
 
 	chM := make(chan prometheus.Metric)
 	go func() {

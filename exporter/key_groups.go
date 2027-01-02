@@ -148,7 +148,7 @@ func (e *Exporter) gatherKeyGroupsMetricsForAllDatabases(c redis.Conn, dbCount i
 
 func gatherKeyGroupMetrics(c redis.Conn, batchSize int64, keyGroups []string) (map[string]*keyGroupMetrics, error) {
 	allGroups := make(map[string]*keyGroupMetrics)
-	keysAndArgs := []any{0, batchSize}
+	keysAndArgs := []any{"0", batchSize}
 	for _, keyGroup := range keyGroups {
 		keysAndArgs = append(keysAndArgs, keyGroup)
 	}
@@ -231,9 +231,14 @@ return {batch[1], result}`,
 			}
 
 		}
-		if keysAndArgs[0], _ = redis.Int(arr[0], nil); keysAndArgs[0].(int) == 0 {
+		cursor, err := parseScanCursor(arr[0])
+		if err != nil {
+			return nil, fmt.Errorf("invalid cursor from key group metrics lua script: %w", err)
+		}
+		if cursor == "0" {
 			break
 		}
+		keysAndArgs[0] = cursor
 	}
 	return allGroups, nil
 }

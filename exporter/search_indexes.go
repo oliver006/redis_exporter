@@ -78,8 +78,8 @@ func (e *Exporter) extractSearchIndexesMetrics(ch chan<- prometheus.Metric, c re
 	for _, index := range searchIndexes {
 		values, err := redis.Values(doRedisCmd(c, "FT.INFO", index))
 		if err != nil {
-			log.Errorf("extractSearchIndexesMetrics() err: %s", err)
-			return
+			log.Errorf("Couldn't get info of search index '%s': %s", index, err)
+			continue
 		}
 
 		// Scan slice to struct

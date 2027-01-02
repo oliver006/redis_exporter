@@ -1,18 +1,14 @@
 package exporter
 
 import (
-	"os"
 	"slices"
 	"testing"
 )
 
 func TestNodesGetClusterNodes(t *testing.T) {
-	host := os.Getenv("TEST_VALKEY_CLUSTER_MASTER_URI")
-	if host == "" {
-		t.Skipf("TEST_VALKEY_CLUSTER_MASTER_URI not set - skipping")
-	}
+	host := requireTestURI(t, "TEST_VALKEY_CLUSTER_MASTER_URI")
 
-	e, _ := NewRedisExporter(host, Options{})
+	e := newTestExporter(t, host, Options{})
 	c, err := e.connectToRedisCluster()
 	if err != nil {
 		t.Fatalf("connectToRedisCluster() err: %s", err)
@@ -82,6 +78,17 @@ func TestParseClusterNodeString(t *testing.T) {
 		{line: "e7d1eecce10fd6bb5eb35b9f99a514335d9ba9ca 127.0.0.1:30001@31001,hostname1 myself,master - 0 0 1 connected 0-5460", resolveHostname: true, node: "hostname1:30001", ok: true},
 		{line: "e7d1eecce10fd6bb5eb35b9f99a514335d9ba9ca 127.0.0.1:30001@31001 myself,master - 0 0 1 connected 0-5460", resolveHostname: true, node: "127.0.0.1:30001", ok: true},
 		{line: "07c37dfeb235213a872192d90877d0cd55635b91 2001:db8::1:7001@17001 master - 0 0 1 connected 0-5460", resolveHostname: true, node: "[2001:db8::1]:7001", ok: true},
+
+		// Redis 7.0+ appends auxiliary fields after the hostname, which may be empty
+		{line: "e7d1eecce10fd6bb5eb35b9f99a514335d9ba9ca 127.0.0.1:30001@31001,hostname1,tls-port=30011 myself,master - 0 0 1 connected 0-5460", resolveHostname: true, node: "hostname1:30001", ok: true},
+		{line: "e7d1eecce10fd6bb5eb35b9f99a514335d9ba9ca 127.0.0.1:30001@31001,hostname1,shard-id=69bc,tls-port=30011 myself,master - 0 0 1 connected 0-5460", resolveHostname: true, node: "hostname1:30001", ok: true},
+		{line: "e7d1eecce10fd6bb5eb35b9f99a514335d9ba9ca 127.0.0.1:30001@31001,,tls-port=30011 myself,master - 0 0 1 connected 0-5460", resolveHostname: true, node: "127.0.0.1:30001", ok: true},
+		{line: "e7d1eecce10fd6bb5eb35b9f99a514335d9ba9ca 127.0.0.1:30001@31001, myself,master - 0 0 1 connected 0-5460", resolveHostname: true, node: "127.0.0.1:30001", ok: true},
+		{line: "e7d1eecce10fd6bb5eb35b9f99a514335d9ba9ca 127.0.0.1:30001@31001,hostname1,tls-port=30011 myself,master - 0 0 1 connected 0-5460", node: "127.0.0.1:30001", ok: true},
+		// an auxiliary field that looks like an address must not end up in the IP
+		{line: "e7d1eecce10fd6bb5eb35b9f99a514335d9ba9ca 127.0.0.1:7001@17001,node1,x=a:8@9 myself,master - 0 0 1 connected 0-5460", resolveHostname: true, node: "node1:7001", ok: true},
+		{line: "e7d1eecce10fd6bb5eb35b9f99a514335d9ba9ca 127.0.0.1:7001@17001,node1,x=a:8@9 myself,master - 0 0 1 connected 0-5460", node: "127.0.0.1:7001", ok: true},
+		{line: "e7d1eecce10fd6bb5eb35b9f99a514335d9ba9ca 127.0.0.1:30001@31001garbage myself,master - 0 0 1 connected 0-5460", ok: false},
 
 		{line: "07c37dfeb235213a872192d90877d0cd55635b91", resolveHostname: true, ok: false},
 		{line: "07c37dfeb235213a872192d90877d0cd55635b91 127.0.0.1:30004,hostname4 slave", resolveHostname: true, ok: false},
