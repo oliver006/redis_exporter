@@ -1,6 +1,7 @@
 package exporter
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -507,6 +508,23 @@ func parseKeyArg(keysArgString string) (keys []dbKeyPair, err error) {
 	return keys, err
 }
 
+// parseScanCursor returns the cursor of a SCAN reply in the form it has to be sent back.
+// Cursors are unsigned 64 bit numbers and Kvrocks can return arbitrary strings,
+// so they must not be converted to an int.
+func parseScanCursor(reply any) (string, error) {
+	if n, ok := reply.(int64); ok {
+		return strconv.FormatInt(n, 10), nil
+	}
+	cursor, err := redis.String(reply, nil)
+	if err != nil {
+		return "", err
+	}
+	if cursor == "" {
+		return "", errors.New("empty SCAN cursor")
+	}
+	return cursor, nil
+}
+
 // scanKeys returns a list of keys matching `pattern` by using `SCAN`, which is safer for production systems than using `KEYS`.
 // This function was adapted from: https://github.com/reisinger/examples-redigo
 // keyType, when not empty, is passed as the TYPE option of SCAN (Redis 6.0+) so that only keys of that type
@@ -516,9 +534,9 @@ func scanKeys(c redis.Conn, pattern string, count int64, keyType string) (keys [
 		return keys, fmt.Errorf("pattern shouldn't be empty")
 	}
 
-	iter := 0
+	cursor := "0"
 	for {
-		args := []any{iter, "MATCH", pattern, "COUNT", count}
+		args := []any{cursor, "MATCH", pattern, "COUNT", count}
 		if keyType != "" {
 			args = append(args, "TYPE", keyType)
 		}
@@ -537,7 +555,10 @@ func scanKeys(c redis.Conn, pattern string, count int64, keyType string) (keys [
 		k, _ := redis.Values(arr[1], nil)
 		keys = append(keys, k...)
 
-		if iter, _ = redis.Int(arr[0], nil); iter == 0 {
+		if cursor, err = parseScanCursor(arr[0]); err != nil {
+			return keys, fmt.Errorf("invalid cursor from SCAN for pattern: %s err: %w", pattern, err)
+		}
+		if cursor == "0" {
 			break
 		}
 	}
