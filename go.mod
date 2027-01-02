@@ -3,8 +3,8 @@ module github.com/oliver006/redis_exporter
 go 1.26.0
 
 require (
-	github.com/gomodule/redigo v1.9.3
-	github.com/mna/redisc v1.4.1-0.20261228203954-9b8e980a7774
+	github.com/oliver006/redigo v0.0.0-20270101190856-53679f94f7d0
+	github.com/oliver006/redisc v1.4.1-0.20270102044057-10f17dacf7e8
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
 	github.com/sirupsen/logrus v1.10.2
