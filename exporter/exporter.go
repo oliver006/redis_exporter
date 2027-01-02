@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -54,10 +53,10 @@ type Exporter struct {
 }
 
 type Options struct {
-	User                           string `log:"redact"`
-	Password                       string `log:"redact"`
+	User                           string
+	Password                       string
 	Namespace                      string
-	PasswordMap                    map[string]string `log:"redact"`
+	PasswordMap                    map[string]string
 	ConfigCommandName              string
 	CheckKeys                      string
 	CheckSingleKeys                string
@@ -103,30 +102,83 @@ type Options struct {
 	RedisPwdFile                   string
 	Registry                       *prometheus.Registry
 	BuildInfo                      BuildInfo
-	BasicAuthUsername              string `log:"redact"`
-	BasicAuthPassword              string `log:"redact"`
-	BasicAuthHashPassword          string `log:"redact"`
+	BasicAuthUsername              string
+	BasicAuthPassword              string
+	BasicAuthHashPassword          string
 	SkipCheckKeysForRoleMaster     bool
 	InclMetricsForEmptyDatabases   bool
 	AppendInstanceRoleLabel        bool
 	DisableScrapeEndpoint          bool
 }
 
-// String keeps the debug format without passing credentials to fmt.
+// String lists the settings to log explicitly. New fields stay private by default.
 func (o Options) String() string {
-	// A distinct type avoids calling GoString recursively.
-	type plain Options
-	var safe plain
-	src, dst := reflect.ValueOf(o), reflect.ValueOf(&safe).Elem()
-	for i := range src.NumField() {
-		field := src.Field(i)
-		if src.Type().Field(i).Tag.Get("log") == "redact" && field.Len() > 0 {
-			if field.Kind() == reflect.String {
-				dst.Field(i).SetString("<redacted>")
-			}
-			continue
+	masked := func(set bool) string {
+		if set {
+			return "<redacted>"
 		}
-		dst.Field(i).Set(field)
+		return ""
+	}
+
+	// Use a separate type to avoid calling GoString recursively.
+	type plain Options
+	safe := plain{
+		User:                           masked(o.User != ""),
+		Password:                       masked(o.Password != ""),
+		Namespace:                      o.Namespace,
+		PasswordMap:                    map[string]string{},
+		ConfigCommandName:              o.ConfigCommandName,
+		CheckKeys:                      o.CheckKeys,
+		CheckSingleKeys:                o.CheckSingleKeys,
+		CheckStreams:                   o.CheckStreams,
+		CheckSingleStreams:             o.CheckSingleStreams,
+		StreamsExcludeConsumerMetrics:  o.StreamsExcludeConsumerMetrics,
+		CheckKeysBatchSize:             o.CheckKeysBatchSize,
+		CheckKeyGroups:                 o.CheckKeyGroups,
+		MaxDistinctKeyGroups:           o.MaxDistinctKeyGroups,
+		CountKeys:                      o.CountKeys,
+		LuaScript:                      o.LuaScript,
+		LuaScriptReadOnly:              o.LuaScriptReadOnly,
+		ClientCertFile:                 o.ClientCertFile,
+		ClientKeyFile:                  o.ClientKeyFile,
+		CaCertFile:                     o.CaCertFile,
+		TLSServerName:                  o.TLSServerName,
+		InclConfigMetrics:              o.InclConfigMetrics,
+		InclModulesMetrics:             o.InclModulesMetrics,
+		InclSearchIndexesMetrics:       o.InclSearchIndexesMetrics,
+		InclClusterSlotStats:           o.InclClusterSlotStats,
+		InclKeysizesMetrics:            o.InclKeysizesMetrics,
+		InclSentinelPeerInfo:           o.InclSentinelPeerInfo,
+		CheckSearchIndexes:             o.CheckSearchIndexes,
+		DisableExportingKeyValues:      o.DisableExportingKeyValues,
+		ExcludeLatencyHistogramMetrics: o.ExcludeLatencyHistogramMetrics,
+		ExcludeSlowlogMetrics:          o.ExcludeSlowlogMetrics,
+		ExcludeCommandlogMetrics:       o.ExcludeCommandlogMetrics,
+		RedactConfigMetrics:            o.RedactConfigMetrics,
+		InclSystemMetrics:              o.InclSystemMetrics,
+		InclRdbFileSizeMetric:          o.InclRdbFileSizeMetric,
+		SkipTLSVerification:            o.SkipTLSVerification,
+		SetClientName:                  o.SetClientName,
+		IsTile38:                       o.IsTile38,
+		IsCluster:                      o.IsCluster,
+		ClusterDiscoverHostnames:       o.ClusterDiscoverHostnames,
+		ExportClientList:               o.ExportClientList,
+		ExportClientsInclPort:          o.ExportClientsInclPort,
+		ExportClientIdleThreshold:      o.ExportClientIdleThreshold,
+		ConnectionTimeouts:             o.ConnectionTimeouts,
+		MetricsPath:                    o.MetricsPath,
+		RedisMetricsOnly:               o.RedisMetricsOnly,
+		PingOnConnect:                  o.PingOnConnect,
+		RedisPwdFile:                   o.RedisPwdFile,
+		Registry:                       o.Registry,
+		BuildInfo:                      o.BuildInfo,
+		BasicAuthUsername:              masked(o.BasicAuthUsername != ""),
+		BasicAuthPassword:              masked(o.BasicAuthPassword != ""),
+		BasicAuthHashPassword:          masked(o.BasicAuthHashPassword != ""),
+		SkipCheckKeysForRoleMaster:     o.SkipCheckKeysForRoleMaster,
+		InclMetricsForEmptyDatabases:   o.InclMetricsForEmptyDatabases,
+		AppendInstanceRoleLabel:        o.AppendInstanceRoleLabel,
+		DisableScrapeEndpoint:          o.DisableScrapeEndpoint,
 	}
 	return strings.Replace(fmt.Sprintf("%#v", safe), "exporter.plain", "exporter.Options", 1)
 }
