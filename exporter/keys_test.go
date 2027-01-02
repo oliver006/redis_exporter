@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"github.com/gomodule/redigo/redis"
+	"github.com/oliver006/redis_exporter/internal/log"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
-	log "github.com/sirupsen/logrus"
 )
 
 // defaultCount is used for `SCAN whatever COUNT defaultCount` command
@@ -633,7 +633,7 @@ func TestKeyValueInvalidDB(t *testing.T) {
 		case prometheus.Gauge:
 			for k := range dontWant {
 				if strings.Contains(m.Desc().String(), k) {
-					log.Println(m.Desc().String())
+					log.Infof("%s", m.Desc().String())
 					dontWant[k] = true
 				}
 			}

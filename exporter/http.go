@@ -9,9 +9,9 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/oliver006/redis_exporter/internal/log"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	log "github.com/sirupsen/logrus"
 	"golang.org/x/crypto/bcrypt"
 )
 

@@ -7,8 +7,8 @@ import (
 	"sync"
 
 	"github.com/gomodule/redigo/redis"
+	"github.com/oliver006/redis_exporter/internal/log"
 	"github.com/prometheus/client_golang/prometheus"
-	log "github.com/sirupsen/logrus"
 )
 
 var (

@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/oliver006/redis_exporter/internal/log"
 	"github.com/prometheus/client_golang/prometheus"
-	log "github.com/sirupsen/logrus"
 )
 
 var keysizesFieldRE = regexp.MustCompile(`^db([0-9]+)_distrib_([a-z]+)_(items|sizes)$`)

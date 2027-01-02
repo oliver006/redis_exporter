@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"net/url"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -17,9 +17,9 @@ import (
 	_ "github.com/prometheus/client_golang/prometheus/promhttp/zstd"
 
 	"github.com/gomodule/redigo/redis"
+	"github.com/oliver006/redis_exporter/internal/log"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	log "github.com/sirupsen/logrus"
 )
 
 type BuildInfo struct {
@@ -53,64 +53,95 @@ type Exporter struct {
 	buildInfo BuildInfo
 }
 
+// Options controls the exporter. Only fields tagged log:"show" are logged as-is.
+// "mask" hides nonempty strings and "empty" displays an empty map.
 type Options struct {
-	User                           string
-	Password                       string
-	Namespace                      string
-	PasswordMap                    map[string]string
-	ConfigCommandName              string
-	CheckKeys                      string
-	CheckSingleKeys                string
-	CheckStreams                   string
-	CheckSingleStreams             string
-	StreamsExcludeConsumerMetrics  bool
-	CheckKeysBatchSize             int64
-	CheckKeyGroups                 string
-	MaxDistinctKeyGroups           int64
-	CountKeys                      string
-	LuaScript                      map[string][]byte
-	LuaScriptReadOnly              bool
-	ClientCertFile                 string
-	ClientKeyFile                  string
-	CaCertFile                     string
-	TLSServerName                  string
-	InclConfigMetrics              bool
-	InclModulesMetrics             bool
-	InclSearchIndexesMetrics       bool
-	InclClusterSlotStats           bool
-	InclKeysizesMetrics            bool
-	InclSentinelPeerInfo           bool
-	CheckSearchIndexes             string
-	DisableExportingKeyValues      bool
-	ExcludeLatencyHistogramMetrics bool
-	ExcludeSlowlogMetrics          bool
-	ExcludeCommandlogMetrics       bool
-	RedactConfigMetrics            bool
-	InclSystemMetrics              bool
-	InclRdbFileSizeMetric          bool
-	SkipTLSVerification            bool
-	SetClientName                  bool
-	IsTile38                       bool
-	IsCluster                      bool
-	ClusterDiscoverHostnames       bool
-	ExportClientList               bool
-	ExportClientsInclPort          bool
-	ExportClientIdleThreshold      int64
-	ConnectionTimeouts             time.Duration
-	MetricsPath                    string
-	RedisMetricsOnly               bool
-	PingOnConnect                  bool
-	RedisPwdFile                   string
-	Registry                       *prometheus.Registry
-	BuildInfo                      BuildInfo
-	BasicAuthUsername              string
-	BasicAuthPassword              string
-	BasicAuthHashPassword          string
-	SkipCheckKeysForRoleMaster     bool
-	InclMetricsForEmptyDatabases   bool
-	AppendInstanceRoleLabel        bool
-	DisableScrapeEndpoint          bool
+	User                           string               `log:"mask"`
+	Password                       string               `log:"mask"`
+	Namespace                      string               `log:"show"`
+	PasswordMap                    map[string]string    `log:"empty"`
+	ConfigCommandName              string               `log:"show"`
+	CheckKeys                      string               `log:"show"`
+	CheckSingleKeys                string               `log:"show"`
+	CheckStreams                   string               `log:"show"`
+	CheckSingleStreams             string               `log:"show"`
+	StreamsExcludeConsumerMetrics  bool                 `log:"show"`
+	CheckKeysBatchSize             int64                `log:"show"`
+	CheckKeyGroups                 string               `log:"show"`
+	MaxDistinctKeyGroups           int64                `log:"show"`
+	CountKeys                      string               `log:"show"`
+	LuaScript                      map[string][]byte    `log:"show"`
+	LuaScriptReadOnly              bool                 `log:"show"`
+	ClientCertFile                 string               `log:"show"`
+	ClientKeyFile                  string               `log:"show"`
+	CaCertFile                     string               `log:"show"`
+	TLSServerName                  string               `log:"show"`
+	InclConfigMetrics              bool                 `log:"show"`
+	InclModulesMetrics             bool                 `log:"show"`
+	InclSearchIndexesMetrics       bool                 `log:"show"`
+	InclClusterSlotStats           bool                 `log:"show"`
+	InclKeysizesMetrics            bool                 `log:"show"`
+	InclSentinelPeerInfo           bool                 `log:"show"`
+	CheckSearchIndexes             string               `log:"show"`
+	DisableExportingKeyValues      bool                 `log:"show"`
+	ExcludeLatencyHistogramMetrics bool                 `log:"show"`
+	ExcludeSlowlogMetrics          bool                 `log:"show"`
+	ExcludeCommandlogMetrics       bool                 `log:"show"`
+	RedactConfigMetrics            bool                 `log:"show"`
+	InclSystemMetrics              bool                 `log:"show"`
+	InclRdbFileSizeMetric          bool                 `log:"show"`
+	SkipTLSVerification            bool                 `log:"show"`
+	SetClientName                  bool                 `log:"show"`
+	IsTile38                       bool                 `log:"show"`
+	IsCluster                      bool                 `log:"show"`
+	ClusterDiscoverHostnames       bool                 `log:"show"`
+	ExportClientList               bool                 `log:"show"`
+	ExportClientsInclPort          bool                 `log:"show"`
+	ExportClientIdleThreshold      int64                `log:"show"`
+	ConnectionTimeouts             time.Duration        `log:"show"`
+	MetricsPath                    string               `log:"show"`
+	RedisMetricsOnly               bool                 `log:"show"`
+	PingOnConnect                  bool                 `log:"show"`
+	RedisPwdFile                   string               `log:"show"`
+	Registry                       *prometheus.Registry `log:"show"`
+	BuildInfo                      BuildInfo            `log:"show"`
+	BasicAuthUsername              string               `log:"mask"`
+	BasicAuthPassword              string               `log:"mask"`
+	BasicAuthHashPassword          string               `log:"mask"`
+	SkipCheckKeysForRoleMaster     bool                 `log:"show"`
+	InclMetricsForEmptyDatabases   bool                 `log:"show"`
+	AppendInstanceRoleLabel        bool                 `log:"show"`
+	DisableScrapeEndpoint          bool                 `log:"show"`
 }
+
+// logString builds a separate value so untagged fields stay private by default.
+func (o Options) logString() string {
+	// Keep the original type name in %#v without calling GoString recursively.
+	type plain Options
+	type Options plain
+	var safe Options
+	src, dst := reflect.ValueOf(o), reflect.ValueOf(&safe).Elem()
+	for i := range src.NumField() {
+		field := src.Type().Field(i)
+		switch field.Tag.Get("log") {
+		case "show":
+			dst.Field(i).Set(src.Field(i))
+		case "mask":
+			if !src.Field(i).IsZero() {
+				dst.Field(i).SetString("<redacted>")
+			}
+		case "empty":
+			dst.Field(i).Set(reflect.MakeMap(field.Type))
+		}
+	}
+	return fmt.Sprintf("%#v", safe)
+}
+
+// String formats the options without credentials.
+func (o Options) String() string { return o.logString() }
+
+// GoString keeps %#v from bypassing String and dumping credentials.
+func (o Options) GoString() string { return o.logString() }
 
 func getInstanceRoleFromInfo(info string) string {
 	for line := range strings.SplitSeq(info, "\n") {
@@ -125,7 +156,9 @@ func getInstanceRoleFromInfo(info string) string {
 
 // NewRedisExporter returns a new exporter of Redis metrics.
 func NewRedisExporter(uri string, opts Options) (*Exporter, error) {
-	log.Debugf("NewRedisExporter options: %#v", opts)
+	if log.DebugEnabled() {
+		log.Debugf("NewRedisExporter options: %s", opts.logString())
+	}
 
 	switch {
 	case strings.HasPrefix(uri, "valkey://"):
@@ -134,7 +167,7 @@ func NewRedisExporter(uri string, opts Options) (*Exporter, error) {
 		uri = strings.Replace(uri, "valkeys://", "rediss://", 1)
 	}
 
-	log.Debugf("NewRedisExporter = using redis uri: %s", uri)
+	log.Debugf("NewRedisExporter = using redis uri: %s", log.Address(uri))
 
 	if opts.MaxDistinctKeyGroups < 0 {
 		return nil, fmt.Errorf("max-distinct-key-groups must not be negative")
@@ -912,20 +945,14 @@ func (e *Exporter) scrapeRedisHost(ch chan<- prometheus.Metric) error {
 	e.registerConstMetricGauge(ch, "exporter_last_scrape_connect_time_seconds", connectTookSeconds)
 
 	if err != nil {
-		var redactedAddr string
-		if redisURL, err2 := url.Parse(e.redisAddr); err2 != nil {
-			log.Debugf("url.Parse( %s ) err: %s", e.redisAddr, err2)
-			redactedAddr = "<redacted>"
-		} else {
-			redactedAddr = redisURL.Redacted()
-		}
-		log.Errorf("Couldn't connect to redis instance (%s)", redactedAddr)
-		log.Debugf("connectToRedis( %s ) err: %s", e.redisAddr, err)
+		addr := log.Address(e.redisAddr)
+		log.Errorf("Couldn't connect to redis instance (%s)", addr)
+		log.Debugf("connectToRedis( %s ) err: %s", addr, err)
 		return err
 	}
 	defer c.Close()
 
-	log.Debugf("connected to: %s", e.redisAddr)
+	log.Debugf("connected to: %s", log.Address(e.redisAddr))
 	log.Debugf("connecting took %f seconds", connectTookSeconds)
 
 	if e.options.PingOnConnect {

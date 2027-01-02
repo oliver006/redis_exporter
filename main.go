@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -15,10 +17,10 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
-	log "github.com/sirupsen/logrus"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/oliver006/redis_exporter/exporter"
+	"github.com/oliver006/redis_exporter/internal/log"
 )
 
 var (
@@ -55,22 +57,6 @@ func getEnvInt64(key string, defaultVal int64) int64 {
 		}
 	}
 	return defaultVal
-}
-
-// parseLogLevel parses a log level string and returns the corresponding logrus level
-func parseLogLevel(level string) (log.Level, error) {
-	switch strings.ToUpper(level) {
-	case "DEBUG":
-		return log.DebugLevel, nil
-	case "INFO":
-		return log.InfoLevel, nil
-	case "WARN", "WARNING":
-		return log.WarnLevel, nil
-	case "ERROR":
-		return log.ErrorLevel, nil
-	default:
-		return log.InfoLevel, errors.New("invalid log level: " + level)
-	}
 }
 
 // validateTLSClientConfig validates TLS client configuration
@@ -112,27 +98,17 @@ func loadScripts(scriptPath string) (map[string][]byte, error) {
 	return ls, nil
 }
 
-// setupLogging configures logging based on the provided parameters
-func setupLogging(isDebug bool, logLevel, logFormat string) error {
-	switch logFormat {
-	case "json":
-		log.SetFormatter(&log.JSONFormatter{})
-	default:
-		log.SetFormatter(&log.TextFormatter{})
-	}
-
-	lvl := log.InfoLevel
+func setupLogging(out io.Writer, isDebug bool, logLevel, logFormat string) func() {
+	level, _ := log.ParseLevel(logLevel) // Invalid levels default to info.
 	if isDebug {
-		lvl = log.DebugLevel
-	} else {
-		parsedLvl, err := parseLogLevel(logLevel)
-		if err == nil {
-			lvl = parsedLvl
-		}
+		level = slog.LevelDebug
 	}
-
-	log.SetLevel(lvl)
-	return nil
+	restore := log.Configure(out, level, logFormat)
+	if isDebug {
+		log.Debugf("Enabling debug output")
+	}
+	log.Infof(`Setting log level to "%s"`, strings.ToLower(level.String()))
+	return restore
 }
 
 // createPrometheusRegistry creates and configures a Prometheus registry
@@ -223,9 +199,9 @@ func main() {
 	flag.Parse()
 
 	if *showVersion {
-		log.SetOutput(os.Stdout)
+		log.Configure(os.Stdout, slog.LevelInfo, "txt")
 	}
-	log.Printf("Redis Metrics Exporter %s    build date: %s    sha1: %s    Go: %s    GOOS: %s    GOARCH: %s",
+	log.Infof("Redis Metrics Exporter %s    build date: %s    sha1: %s    Go: %s    GOOS: %s    GOARCH: %s",
 		BuildVersion, BuildDate, BuildCommitSha,
 		runtime.Version(),
 		runtime.GOOS,
@@ -235,13 +211,7 @@ func main() {
 		return
 	}
 
-	if err := setupLogging(*isDebug, *logLevel, *logFormat); err != nil {
-		log.Fatalf("Failed to setup logging: %v", err)
-	}
-	if *isDebug {
-		log.Debugln("Enabling debug output")
-	}
-	log.Infof(`Setting log level to "%s"`, log.GetLevel().String())
+	setupLogging(os.Stderr, *isDebug, *logLevel, *logFormat)
 
 	to, err := time.ParseDuration(*connectionTimeout)
 	if err != nil {
@@ -329,24 +299,24 @@ func main() {
 		},
 	)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("%v", err)
 	}
 	// Validate auth parameters
 	if err := validateAuthParams(*basicAuthPassword, *basicAuthHashPassword); err != nil {
-		log.Fatal(err)
+		log.Fatalf("%v", err)
 	}
 
 	// Verify that initial client keypair and CA are accepted
 	if err := validateTLSClientConfig(*tlsClientCertFile, *tlsClientKeyFile); err != nil {
-		log.Fatal(err)
+		log.Fatalf("%v", err)
 	}
 	_, err = exp.CreateClientTLSConfig()
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("%v", err)
 	}
 
 	log.Infof("Providing metrics at %s%s", *listenAddress, *metricPath)
-	log.Debugf("Configured redis addr: %#v", *redisAddr)
+	log.Debugf("Configured redis addr: %q", log.Address(*redisAddr))
 	server := &http.Server{
 		Addr:              *listenAddress,
 		Handler:           exp,
@@ -359,7 +329,7 @@ func main() {
 
 			tlsConfig, err := exp.CreateServerTLSConfig(*tlsServerCertFile, *tlsServerKeyFile, *tlsServerCaCertFile, *tlsServerMinVersion)
 			if err != nil {
-				log.Fatal(err)
+				log.Fatalf("%v", err)
 			}
 			server.TLSConfig = tlsConfig
 			if err := server.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {

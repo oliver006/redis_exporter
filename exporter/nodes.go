@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/gomodule/redigo/redis"
-	log "github.com/sirupsen/logrus"
+	"github.com/oliver006/redis_exporter/internal/log"
 )
 
 var reNodeAddress = regexp.MustCompile(`^(?P<ip>[^,]+):(?P<port>\d+)@(?P<cport>\d+)(?:,(?P<hostname>[^,]*)(?:,.*)?)?$`)

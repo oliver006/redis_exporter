@@ -10,6 +10,7 @@ package exporter
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"testing"
@@ -18,9 +19,9 @@ import (
 	"github.com/mna/redisc"
 
 	"github.com/gomodule/redigo/redis"
+	"github.com/oliver006/redis_exporter/internal/log"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
-	log "github.com/sirupsen/logrus"
 )
 
 const (
@@ -74,6 +75,78 @@ func newTestExporter(t *testing.T, addr string, opts Options) *Exporter {
 	return e
 }
 
+func TestOptionsStringLayout(t *testing.T) {
+	// Compare to the original %#v output with no credentials configured.
+	type original Options
+	opts := Options{
+		Namespace:          "example",
+		PasswordMap:        map[string]string{},
+		Registry:           prometheus.NewRegistry(),
+		ConnectionTimeouts: time.Second,
+		LuaScript:          map[string][]byte{"test.lua": []byte("return 1")},
+	}
+	want := strings.Replace(fmt.Sprintf("%#v", original(opts)), "exporter.original", "exporter.Options", 1)
+	if got := opts.String(); got != want {
+		t.Errorf("options log changed:\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestOptionsString(t *testing.T) {
+	const target = "redis://private-map-user@localhost:6379"
+	opts := Options{
+		Namespace:             "test",
+		User:                  "private-user",
+		Password:              "private-password",
+		PasswordMap:           map[string]string{target: "private-map-password"},
+		BasicAuthUsername:     "private-http-user",
+		BasicAuthPassword:     "private-http-password",
+		BasicAuthHashPassword: "private-hash",
+		RedisPwdFile:          "passwords.json",
+		ClientCertFile:        "client.crt",
+		ClientKeyFile:         "client.key",
+		CaCertFile:            "ca.crt",
+		LuaScript:             map[string][]byte{"test.lua": []byte("return 1")},
+	}
+
+	got := opts.String()
+	if strings.Contains(got, "private-") {
+		t.Fatal("Options.String exposed credentials")
+	}
+	for _, want := range []string{
+		`User:"<redacted>", Password:"<redacted>", Namespace:"test", PasswordMap:map[string]string{}`,
+		`BasicAuthUsername:"<redacted>", BasicAuthPassword:"<redacted>", BasicAuthHashPassword:"<redacted>"`,
+		`RedisPwdFile:"passwords.json"`,
+		`ClientCertFile:"client.crt"`, `ClientKeyFile:"client.key"`, `CaCertFile:"ca.crt"`,
+		fmt.Sprintf("LuaScript:%#v", opts.LuaScript),
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Options.String missing %s", want)
+		}
+	}
+	if fmt.Sprint(opts) != got || fmt.Sprintf("%#v", opts) != got || fmt.Sprintf("%#v", &opts) != got {
+		t.Error("fmt bypassed Options redaction")
+	}
+
+	for _, format := range []string{"txt", "json"} {
+		t.Run(format, func(t *testing.T) {
+			var logs strings.Builder
+			t.Cleanup(log.Configure(&logs, slog.LevelDebug, format))
+			e := newTestExporter(t, "redis://private-pass@localhost:6379", opts)
+			if e.options.Password != "private-password" || e.options.PasswordMap[target] != "private-map-password" {
+				t.Error("logging changed Redis credentials")
+			}
+			if strings.Contains(logs.String(), "private-") {
+				t.Error("debug log exposed credentials")
+			}
+			for _, want := range []string{"NewRedisExporter options: exporter.Options{", "passwords.json", "test.lua", "redis://localhost:6379"} {
+				if !strings.Contains(logs.String(), want) {
+					t.Errorf("debug log missing %s", want)
+				}
+			}
+		})
+	}
+}
+
 func requireTestURI(t *testing.T, env string) string {
 	t.Helper()
 	addr := os.Getenv(env)
@@ -86,7 +159,7 @@ func requireTestURI(t *testing.T, env string) string {
 func setupKeys(t *testing.T, c redis.Conn, dbNum string) error {
 	if _, err := doRedisCmd(c, "SELECT", dbNum); err != nil {
 		// not failing on this one - cluster doesn't allow for SELECT so we log and ignore the error
-		log.Printf("setupTestKeys() - couldn't setup redis, err: %s ", err)
+		log.Infof("setupTestKeys() - couldn't setup redis, err: %s ", err)
 	}
 
 	testValue := 1234.56
@@ -192,7 +265,7 @@ func setupKeys(t *testing.T, c redis.Conn, dbNum string) error {
 
 func deleteKeys(c redis.Conn, dbNum string) {
 	if _, err := doRedisCmd(c, "SELECT", dbNum); err != nil {
-		log.Printf("deleteTestKeys() - couldn't setup redis, err: %s ", err)
+		log.Infof("deleteTestKeys() - couldn't setup redis, err: %s ", err)
 		// not failing on this one - cluster doesn't allow for SELECT so we log and ignore the error
 	}
 
@@ -1058,11 +1131,9 @@ func TestGetInstanceRoleFromInfo(t *testing.T) {
 
 func init() {
 	ll := strings.ToLower(os.Getenv("LOG_LEVEL"))
-	if pl, err := log.ParseLevel(ll); err == nil {
-		log.Printf("Setting log level to: %s", ll)
-		log.SetLevel(pl)
-	} else {
-		log.SetLevel(log.InfoLevel)
+	if pl, ok := log.ParseLevel(ll); ok {
+		log.Infof("Setting log level to: %s", ll)
+		log.Configure(os.Stderr, pl, "txt")
 	}
 
 	testTimestamp := time.Now().Unix()

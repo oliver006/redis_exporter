@@ -7,9 +7,9 @@ import (
 	"testing"
 
 	"github.com/gomodule/redigo/redis"
+	"github.com/oliver006/redis_exporter/internal/log"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
-	log "github.com/sirupsen/logrus"
 )
 
 func setupSearchIndex(t *testing.T, addr string) error {
@@ -22,7 +22,7 @@ func setupSearchIndex(t *testing.T, addr string) error {
 
 	// create search index, based on https://redis.io/docs/latest/commands/ft.create and https://valkey.io/commands/ft.create
 	if _, err := doRedisCmd(c, "FT.CREATE", "test_index", "SCHEMA", "my_hash_field_key", "VECTOR", "HNSW", "10", "TYPE", "FLOAT32", "DIM", "20", "DISTANCE_METRIC", "COSINE", "M", "4", "EF_CONSTRUCTION", "100"); err != nil {
-		log.Printf("setupSearchIndex() - couldn't create search index, err: %s ", err)
+		log.Infof("setupSearchIndex() - couldn't create search index, err: %s ", err)
 		return err
 	}
 	return nil

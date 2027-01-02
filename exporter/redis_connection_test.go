@@ -2,12 +2,14 @@ package exporter
 
 import (
 	"errors"
+	"log/slog"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gomodule/redigo/redis"
+	"github.com/oliver006/redis_exporter/internal/log"
 )
 
 func requireConnectionTestPing(t *testing.T, e *Exporter) {
@@ -171,6 +173,8 @@ func TestInvalidAddressErrorDoesNotLeakPassword(t *testing.T) {
 		{name: "invalid IP literal", addr: "redis://[s3cret]:6379", want: "invalid redis address: malformed URL"},
 	} {
 		t.Run(tst.name, func(t *testing.T) {
+			var logs strings.Builder
+			t.Cleanup(log.Configure(&logs, slog.LevelDebug, "txt"))
 			e := newTestExporter(t, tst.addr, Options{Namespace: "test", ConnectionTimeouts: time.Second})
 
 			c, err := e.connectToRedis()
@@ -191,6 +195,9 @@ func TestInvalidAddressErrorDoesNotLeakPassword(t *testing.T) {
 			}
 
 			body := scrapeMetrics(t, e)
+			if strings.Contains(logs.String(), "s3cret") {
+				t.Error("log contains the password")
+			}
 			if strings.Contains(body, "s3cret") {
 				t.Errorf("metrics contain the password:\n%s", body)
 			}

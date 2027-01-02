@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oliver006/redis_exporter/internal/log"
 	"github.com/prometheus/client_golang/prometheus"
-	log "github.com/sirupsen/logrus"
 )
 
 // precompiled regexps

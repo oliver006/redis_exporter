@@ -3,13 +3,14 @@ package exporter
 import (
 	"bytes"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 
 	"github.com/gomodule/redigo/redis"
+	"github.com/oliver006/redis_exporter/internal/log"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
-	log "github.com/sirupsen/logrus"
 )
 
 func collectSentinelConfigKeyValues(t *testing.T, redact bool) []*dto.Metric {
@@ -102,17 +103,8 @@ func TestSentinelConfigRedaction(t *testing.T) {
 }
 
 func TestSentinelConfigDebugLogDoesNotContainValues(t *testing.T) {
-	logger := log.StandardLogger()
-	originalOutput := logger.Out
-	originalLevel := logger.GetLevel()
-	t.Cleanup(func() {
-		logger.SetOutput(originalOutput)
-		logger.SetLevel(originalLevel)
-	})
-
 	var logs bytes.Buffer
-	logger.SetOutput(&logs)
-	logger.SetLevel(log.DebugLevel)
+	t.Cleanup(log.Configure(&logs, slog.LevelDebug, "txt"))
 
 	collectSentinelConfigKeyValues(t, false)
 

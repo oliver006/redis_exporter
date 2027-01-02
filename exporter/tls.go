@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	log "github.com/sirupsen/logrus"
+	"github.com/oliver006/redis_exporter/internal/log"
 )
 
 // CreateClientTLSConfig verifies configured files and return a prepared tls.Config

@@ -9,7 +9,7 @@ import (
 
 	"github.com/gomodule/redigo/redis"
 	"github.com/mna/redisc"
-	log "github.com/sirupsen/logrus"
+	"github.com/oliver006/redis_exporter/internal/log"
 )
 
 func (e *Exporter) configureOptions(uri string) ([]redis.DialOption, error) {
@@ -55,7 +55,7 @@ func (e *Exporter) lookupPasswordInPasswordMap(uri string) (string, bool) {
 	// strip solo ":" if present in uri that has a username (and no pwd)
 	uri = strings.Replace(uri, fmt.Sprintf(":@%s", u.Host), fmt.Sprintf("@%s", u.Host), 1)
 
-	log.Debugf("looking up in pwd map, uri: %s", uri)
+	log.Debugf("looking up in pwd map, uri: %s", log.Address(uri))
 	if pwd, ok := e.options.PasswordMap[uri]; ok && pwd != "" {
 		return pwd, true
 	}
@@ -77,11 +77,11 @@ func (e *Exporter) connectToRedis() (redis.Conn, error) {
 	switch strings.ToLower(frags[0]) {
 	case "redis", "rediss", "valkey", "valkeys":
 		// Preserve URL credentials, database selection and the original error.
-		log.Debugf("Trying DialURL(): %s", uri)
+		log.Debugf("Trying DialURL(): %s", log.Address(uri))
 		c, err := redis.DialURL(uri, options...)
 		return c, redactURLError(err)
 	default:
-		log.Debugf("Trying Dial(): %s %s", frags[0], frags[1])
+		log.Debugf("Trying Dial(): %s %s", frags[0], log.Address(frags[1]))
 		return redis.Dial(frags[0], frags[1], options...)
 	}
 }
@@ -91,7 +91,7 @@ func (e *Exporter) connectToRedis() (redis.Conn, error) {
 // included, and the connection error is exposed as the err label of
 // exporter_last_scrape_error. The wrapped reason can quote part of the input too
 // (invalid URL escape "%1", invalid port ":abc" after host), so only the kind
-// of failure is kept. The full error is still logged at debug level.
+// of failure is kept.
 func redactURLError(err error) error {
 	var urlErr *url.Error
 	if !errors.As(err, &urlErr) {

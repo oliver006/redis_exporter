@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/gomodule/redigo/redis"
+	"github.com/oliver006/redis_exporter/internal/log"
 	"github.com/prometheus/client_golang/prometheus"
-	log "github.com/sirupsen/logrus"
 )
 
 var reClientListId = regexp.MustCompile(`^id=\d+ addr=\S+`)
@@ -127,7 +127,7 @@ func parseClientListString(clientInfo string) (*ClientInfo, bool) {
 		case "addr":
 			hostPortString := strings.Split(vPart[1], ":")
 			if len(hostPortString) < 2 {
-				log.Debug("Invalid value for 'addr' found in client info")
+				log.Debugf("Invalid value for 'addr' found in client info")
 				return nil, false
 			}
 			connectedClient.Host = strings.Join(hostPortString[:len(hostPortString)-1], ":")
