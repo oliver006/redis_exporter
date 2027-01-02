@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -53,10 +54,10 @@ type Exporter struct {
 }
 
 type Options struct {
-	User                           string
-	Password                       string
+	User                           string `log:"redact"`
+	Password                       string `log:"redact"`
 	Namespace                      string
-	PasswordMap                    map[string]string
+	PasswordMap                    map[string]string `log:"redact"`
 	ConfigCommandName              string
 	CheckKeys                      string
 	CheckSingleKeys                string
@@ -102,29 +103,32 @@ type Options struct {
 	RedisPwdFile                   string
 	Registry                       *prometheus.Registry
 	BuildInfo                      BuildInfo
-	BasicAuthUsername              string
-	BasicAuthPassword              string
-	BasicAuthHashPassword          string
+	BasicAuthUsername              string `log:"redact"`
+	BasicAuthPassword              string `log:"redact"`
+	BasicAuthHashPassword          string `log:"redact"`
 	SkipCheckKeysForRoleMaster     bool
 	InclMetricsForEmptyDatabases   bool
 	AppendInstanceRoleLabel        bool
 	DisableScrapeEndpoint          bool
 }
 
-// String keeps the debug format while masking credentials on a copy of the options.
+// String keeps the debug format without passing credentials to fmt.
 func (o Options) String() string {
-	for _, field := range []*string{&o.User, &o.Password, &o.BasicAuthUsername, &o.BasicAuthPassword, &o.BasicAuthHashPassword} {
-		if *field != "" {
-			*field = "<redacted>"
-		}
-	}
-	if len(o.PasswordMap) > 0 {
-		o.PasswordMap = nil
-	}
-
-	// Format without calling GoString recursively, retaining the original type name.
+	// A distinct type avoids calling GoString recursively.
 	type plain Options
-	return strings.Replace(fmt.Sprintf("%#v", plain(o)), "exporter.plain", "exporter.Options", 1)
+	var safe plain
+	src, dst := reflect.ValueOf(o), reflect.ValueOf(&safe).Elem()
+	for i := range src.NumField() {
+		field := src.Field(i)
+		if src.Type().Field(i).Tag.Get("log") == "redact" && field.Len() > 0 {
+			if field.Kind() == reflect.String {
+				dst.Field(i).SetString("<redacted>")
+			}
+			continue
+		}
+		dst.Field(i).Set(field)
+	}
+	return strings.Replace(fmt.Sprintf("%#v", safe), "exporter.plain", "exporter.Options", 1)
 }
 
 // GoString keeps %#v from bypassing String and dumping credentials.

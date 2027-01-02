@@ -8,11 +8,11 @@ import (
 )
 
 // LoadPwdFile reads the redis password file and returns the password map
-func LoadPwdFile(passwordFile string) (map[string]string, error) {
+func LoadPwdFile(path string) (map[string]string, error) {
 	res := make(map[string]string)
 
-	log.Debugf("start load password file: %s", passwordFile)
-	bytes, err := os.ReadFile(passwordFile)
+	log.Debugf("start load password file: %s", path)
+	bytes, err := os.ReadFile(path)
 	if err != nil {
 		log.Warnf("load password file failed: %s", err)
 		return nil, err
@@ -23,7 +23,7 @@ func LoadPwdFile(passwordFile string) (map[string]string, error) {
 		return nil, err
 	}
 
-	log.Infof("Loaded %d entries from %s", len(res), passwordFile)
+	log.Infof("Loaded %d entries from %s", len(res), path)
 	for k := range res {
 		log.Debugf("%s", log.Address(k))
 	}
