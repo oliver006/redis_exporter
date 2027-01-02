@@ -107,8 +107,7 @@ var outputLevels = map[slog.Level]struct{ name, prefix string }{
 
 var unquoted = regexp.MustCompile(`^[a-zA-Z0-9_./@^+-]+$`)
 
-// handler preserves the exporter's historical text, terminal and JSON formats.
-// The private logger only receives formatted messages, without attributes or groups.
+// custom slog handler preserving Logrus output.
 type handler struct {
 	mu       sync.Mutex
 	out      io.Writer
