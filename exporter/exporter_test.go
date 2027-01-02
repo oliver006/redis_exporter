@@ -1058,7 +1058,7 @@ func TestGetInstanceRoleFromInfo(t *testing.T) {
 
 func init() {
 	ll := strings.ToLower(os.Getenv("LOG_LEVEL"))
-	if pl, err := log.ParseLevel(ll); err == nil {
+	if pl, ok := log.ParseLevel(ll); ok {
 		log.Infof("Setting log level to: %s", ll)
 		log.Configure(os.Stderr, pl, "txt")
 	}
