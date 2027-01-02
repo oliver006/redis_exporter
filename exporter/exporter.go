@@ -120,67 +120,53 @@ func (o Options) String() string {
 		return ""
 	}
 
-	// Use a separate type to avoid calling GoString recursively.
-	type plain Options
-	safe := plain{
-		User:                           masked(o.User != ""),
-		Password:                       masked(o.Password != ""),
-		Namespace:                      o.Namespace,
-		PasswordMap:                    map[string]string{},
-		ConfigCommandName:              o.ConfigCommandName,
-		CheckKeys:                      o.CheckKeys,
-		CheckSingleKeys:                o.CheckSingleKeys,
-		CheckStreams:                   o.CheckStreams,
-		CheckSingleStreams:             o.CheckSingleStreams,
-		StreamsExcludeConsumerMetrics:  o.StreamsExcludeConsumerMetrics,
-		CheckKeysBatchSize:             o.CheckKeysBatchSize,
-		CheckKeyGroups:                 o.CheckKeyGroups,
-		MaxDistinctKeyGroups:           o.MaxDistinctKeyGroups,
-		CountKeys:                      o.CountKeys,
-		LuaScript:                      o.LuaScript,
-		LuaScriptReadOnly:              o.LuaScriptReadOnly,
-		ClientCertFile:                 o.ClientCertFile,
-		ClientKeyFile:                  o.ClientKeyFile,
-		CaCertFile:                     o.CaCertFile,
-		TLSServerName:                  o.TLSServerName,
-		InclConfigMetrics:              o.InclConfigMetrics,
-		InclModulesMetrics:             o.InclModulesMetrics,
-		InclSearchIndexesMetrics:       o.InclSearchIndexesMetrics,
-		InclClusterSlotStats:           o.InclClusterSlotStats,
-		InclKeysizesMetrics:            o.InclKeysizesMetrics,
-		InclSentinelPeerInfo:           o.InclSentinelPeerInfo,
-		CheckSearchIndexes:             o.CheckSearchIndexes,
-		DisableExportingKeyValues:      o.DisableExportingKeyValues,
-		ExcludeLatencyHistogramMetrics: o.ExcludeLatencyHistogramMetrics,
-		ExcludeSlowlogMetrics:          o.ExcludeSlowlogMetrics,
-		ExcludeCommandlogMetrics:       o.ExcludeCommandlogMetrics,
-		RedactConfigMetrics:            o.RedactConfigMetrics,
-		InclSystemMetrics:              o.InclSystemMetrics,
-		InclRdbFileSizeMetric:          o.InclRdbFileSizeMetric,
-		SkipTLSVerification:            o.SkipTLSVerification,
-		SetClientName:                  o.SetClientName,
-		IsTile38:                       o.IsTile38,
-		IsCluster:                      o.IsCluster,
-		ClusterDiscoverHostnames:       o.ClusterDiscoverHostnames,
-		ExportClientList:               o.ExportClientList,
-		ExportClientsInclPort:          o.ExportClientsInclPort,
-		ExportClientIdleThreshold:      o.ExportClientIdleThreshold,
-		ConnectionTimeouts:             o.ConnectionTimeouts,
-		MetricsPath:                    o.MetricsPath,
-		RedisMetricsOnly:               o.RedisMetricsOnly,
-		PingOnConnect:                  o.PingOnConnect,
-		RedisPwdFile:                   o.RedisPwdFile,
-		Registry:                       o.Registry,
-		BuildInfo:                      o.BuildInfo,
-		BasicAuthUsername:              masked(o.BasicAuthUsername != ""),
-		BasicAuthPassword:              masked(o.BasicAuthPassword != ""),
-		BasicAuthHashPassword:          masked(o.BasicAuthHashPassword != ""),
-		SkipCheckKeysForRoleMaster:     o.SkipCheckKeysForRoleMaster,
-		InclMetricsForEmptyDatabases:   o.InclMetricsForEmptyDatabases,
-		AppendInstanceRoleLabel:        o.AppendInstanceRoleLabel,
-		DisableScrapeEndpoint:          o.DisableScrapeEndpoint,
+	var b strings.Builder
+	fmt.Fprintf(&b, "exporter.Options{User:%#v, Password:%#v, Namespace:%#v, PasswordMap:map[string]string{}, ",
+		masked(o.User != ""), masked(o.Password != ""), o.Namespace)
+	fmt.Fprintf(&b, "ConfigCommandName:%#v, CheckKeys:%#v, CheckSingleKeys:%#v, ",
+		o.ConfigCommandName, o.CheckKeys, o.CheckSingleKeys)
+	fmt.Fprintf(&b, "CheckStreams:%#v, CheckSingleStreams:%#v, ", o.CheckStreams, o.CheckSingleStreams)
+	fmt.Fprintf(&b, "StreamsExcludeConsumerMetrics:%#v, CheckKeysBatchSize:%#v, ",
+		o.StreamsExcludeConsumerMetrics, o.CheckKeysBatchSize)
+	fmt.Fprintf(&b, "CheckKeyGroups:%#v, MaxDistinctKeyGroups:%#v, CountKeys:%#v, ",
+		o.CheckKeyGroups, o.MaxDistinctKeyGroups, o.CountKeys)
+	fmt.Fprintf(&b, "LuaScript:%#v, LuaScriptReadOnly:%#v, ", o.LuaScript, o.LuaScriptReadOnly)
+	fmt.Fprintf(&b, "ClientCertFile:%#v, ClientKeyFile:%#v, CaCertFile:%#v, ",
+		o.ClientCertFile, o.ClientKeyFile, o.CaCertFile)
+	fmt.Fprintf(&b, "TLSServerName:%#v, InclConfigMetrics:%#v, InclModulesMetrics:%#v, ",
+		o.TLSServerName, o.InclConfigMetrics, o.InclModulesMetrics)
+	fmt.Fprintf(&b, "InclSearchIndexesMetrics:%#v, InclClusterSlotStats:%#v, ",
+		o.InclSearchIndexesMetrics, o.InclClusterSlotStats)
+	fmt.Fprintf(&b, "InclKeysizesMetrics:%#v, InclSentinelPeerInfo:%#v, ", o.InclKeysizesMetrics, o.InclSentinelPeerInfo)
+	fmt.Fprintf(&b, "CheckSearchIndexes:%#v, DisableExportingKeyValues:%#v, ",
+		o.CheckSearchIndexes, o.DisableExportingKeyValues)
+	fmt.Fprintf(&b, "ExcludeLatencyHistogramMetrics:%#v, ExcludeSlowlogMetrics:%#v, ",
+		o.ExcludeLatencyHistogramMetrics, o.ExcludeSlowlogMetrics)
+	fmt.Fprintf(&b, "ExcludeCommandlogMetrics:%#v, RedactConfigMetrics:%#v, ",
+		o.ExcludeCommandlogMetrics, o.RedactConfigMetrics)
+	fmt.Fprintf(&b, "InclSystemMetrics:%#v, InclRdbFileSizeMetric:%#v, ", o.InclSystemMetrics, o.InclRdbFileSizeMetric)
+	fmt.Fprintf(&b, "SkipTLSVerification:%#v, SetClientName:%#v, IsTile38:%#v, IsCluster:%#v, ",
+		o.SkipTLSVerification, o.SetClientName, o.IsTile38, o.IsCluster)
+	fmt.Fprintf(&b, "ClusterDiscoverHostnames:%#v, ExportClientList:%#v, ", o.ClusterDiscoverHostnames, o.ExportClientList)
+	fmt.Fprintf(&b, "ExportClientsInclPort:%#v, ExportClientIdleThreshold:%#v, ",
+		o.ExportClientsInclPort, o.ExportClientIdleThreshold)
+	fmt.Fprintf(&b, "ConnectionTimeouts:%#v, MetricsPath:%#v, RedisMetricsOnly:%#v, ",
+		o.ConnectionTimeouts, o.MetricsPath, o.RedisMetricsOnly)
+	fmt.Fprintf(&b, "PingOnConnect:%#v, RedisPwdFile:%#v, ", o.PingOnConnect, o.RedisPwdFile)
+	// Keep the registry pointer in the log without traversing the registry.
+	if o.Registry == nil {
+		fmt.Fprintf(&b, "Registry:%#v, ", o.Registry)
+	} else {
+		fmt.Fprintf(&b, "Registry:(%T)(%p), ", o.Registry, o.Registry)
 	}
-	return strings.Replace(fmt.Sprintf("%#v", safe), "exporter.plain", "exporter.Options", 1)
+	fmt.Fprintf(&b, "BuildInfo:%#v, BasicAuthUsername:%#v, ", o.BuildInfo, masked(o.BasicAuthUsername != ""))
+	fmt.Fprintf(&b, "BasicAuthPassword:%#v, BasicAuthHashPassword:%#v, ",
+		masked(o.BasicAuthPassword != ""), masked(o.BasicAuthHashPassword != ""))
+	fmt.Fprintf(&b, "SkipCheckKeysForRoleMaster:%#v, InclMetricsForEmptyDatabases:%#v, ",
+		o.SkipCheckKeysForRoleMaster, o.InclMetricsForEmptyDatabases)
+	fmt.Fprintf(&b, "AppendInstanceRoleLabel:%#v, DisableScrapeEndpoint:%#v}",
+		o.AppendInstanceRoleLabel, o.DisableScrapeEndpoint)
+	return b.String()
 }
 
 // GoString keeps %#v from bypassing String and dumping credentials.

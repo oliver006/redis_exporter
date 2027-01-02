@@ -75,6 +75,22 @@ func newTestExporter(t *testing.T, addr string, opts Options) *Exporter {
 	return e
 }
 
+func TestOptionsStringLayout(t *testing.T) {
+	// Compare to the original %#v output with no credentials configured.
+	type original Options
+	opts := Options{
+		Namespace:          "example",
+		PasswordMap:        map[string]string{},
+		Registry:           prometheus.NewRegistry(),
+		ConnectionTimeouts: time.Second,
+		LuaScript:          map[string][]byte{"test.lua": []byte("return 1")},
+	}
+	want := strings.Replace(fmt.Sprintf("%#v", original(opts)), "exporter.original", "exporter.Options", 1)
+	if got := opts.String(); got != want {
+		t.Errorf("options log changed:\n got %s\nwant %s", got, want)
+	}
+}
+
 func TestOptionsString(t *testing.T) {
 	const target = "redis://private-map-user@localhost:6379"
 	opts := Options{
