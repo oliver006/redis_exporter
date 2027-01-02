@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -49,6 +50,32 @@ func ParseLevel(name string) (slog.Level, bool) {
 	level, ok := inputLevels[strings.ToUpper(name)]
 	return level, ok
 }
+
+// Address omits URL credentials, including passwords written as the username.
+type Address string
+
+func (a Address) String() string {
+	raw := string(a)
+	bare := !strings.Contains(raw, "://")
+	if bare {
+		raw = "redis://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Host != "" && u.User == nil && strings.Contains(raw, "@")) {
+		return "<redacted>"
+	}
+	if u.User == nil && u.RawQuery == "" && u.Fragment == "" {
+		return string(a)
+	}
+	u.User, u.RawQuery, u.Fragment = nil, "", ""
+	if bare {
+		return strings.TrimPrefix(u.String(), "redis://")
+	}
+	return u.String()
+}
+
+// DebugEnabled reports whether to prepare expensive debug messages.
+func DebugEnabled() bool { return current.Load().Enabled(context.Background(), slog.LevelDebug) }
 
 func logf(level slog.Level, format string, args ...any) {
 	logger := current.Load()

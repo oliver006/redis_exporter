@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"net/url"
 	"regexp"
 	"runtime"
 	"slices"
@@ -112,6 +111,25 @@ type Options struct {
 	DisableScrapeEndpoint          bool
 }
 
+// String keeps the debug format while masking credentials on a copy of the options.
+func (o Options) String() string {
+	for _, field := range []*string{&o.User, &o.Password, &o.BasicAuthUsername, &o.BasicAuthPassword, &o.BasicAuthHashPassword} {
+		if *field != "" {
+			*field = "<redacted>"
+		}
+	}
+	if len(o.PasswordMap) > 0 {
+		o.PasswordMap = nil
+	}
+
+	// Format without calling GoString recursively, retaining the original type name.
+	type plain Options
+	return strings.Replace(fmt.Sprintf("%#v", plain(o)), "exporter.plain", "exporter.Options", 1)
+}
+
+// GoString keeps %#v from bypassing String and dumping credentials.
+func (o Options) GoString() string { return o.String() }
+
 func getInstanceRoleFromInfo(info string) string {
 	for line := range strings.SplitSeq(info, "\n") {
 		line = strings.TrimSpace(line)
@@ -125,7 +143,9 @@ func getInstanceRoleFromInfo(info string) string {
 
 // NewRedisExporter returns a new exporter of Redis metrics.
 func NewRedisExporter(uri string, opts Options) (*Exporter, error) {
-	log.Debugf("NewRedisExporter options: %#v", opts)
+	if log.DebugEnabled() {
+		log.Debugf("NewRedisExporter options: %s", opts.String())
+	}
 
 	switch {
 	case strings.HasPrefix(uri, "valkey://"):
@@ -134,7 +154,7 @@ func NewRedisExporter(uri string, opts Options) (*Exporter, error) {
 		uri = strings.Replace(uri, "valkeys://", "rediss://", 1)
 	}
 
-	log.Debugf("NewRedisExporter = using redis uri: %s", uri)
+	log.Debugf("NewRedisExporter = using redis uri: %s", log.Address(uri))
 
 	if opts.MaxDistinctKeyGroups < 0 {
 		return nil, fmt.Errorf("max-distinct-key-groups must not be negative")
@@ -912,20 +932,14 @@ func (e *Exporter) scrapeRedisHost(ch chan<- prometheus.Metric) error {
 	e.registerConstMetricGauge(ch, "exporter_last_scrape_connect_time_seconds", connectTookSeconds)
 
 	if err != nil {
-		var redactedAddr string
-		if redisURL, err2 := url.Parse(e.redisAddr); err2 != nil {
-			log.Debugf("url.Parse( %s ) err: %s", e.redisAddr, err2)
-			redactedAddr = "<redacted>"
-		} else {
-			redactedAddr = redisURL.Redacted()
-		}
-		log.Errorf("Couldn't connect to redis instance (%s)", redactedAddr)
-		log.Debugf("connectToRedis( %s ) err: %s", e.redisAddr, err)
+		addr := log.Address(e.redisAddr)
+		log.Errorf("Couldn't connect to redis instance (%s)", addr)
+		log.Debugf("connectToRedis( %s ) err: %s", addr, err)
 		return err
 	}
 	defer c.Close()
 
-	log.Debugf("connected to: %s", e.redisAddr)
+	log.Debugf("connected to: %s", log.Address(e.redisAddr))
 	log.Debugf("connecting took %f seconds", connectTookSeconds)
 
 	if e.options.PingOnConnect {

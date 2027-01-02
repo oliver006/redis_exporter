@@ -12,6 +12,24 @@ import (
 	"time"
 )
 
+func TestAddress(t *testing.T) {
+	for _, tt := range []struct{ addr, want string }{
+		{"localhost:6379", "localhost:6379"},
+		{"unix:///tmp/redis@1.sock", "unix:///tmp/redis@1.sock"},
+		{"/tmp/redis@1.sock", "/tmp/redis@1.sock"},
+		{"rediss://user:pass@[::1]:6379/3", "rediss://[::1]:6379/3"},
+		{"redis://pass@host:6379", "redis://host:6379"},
+		{"redis://:pass@host:6379/0?password=pass#pass", "redis://host:6379/0"},
+		{"user:pass@host:6379", "host:6379"},
+		{"redis://:pass%zz@host", "<redacted>"},
+		{"redis://pass/wd@host", "<redacted>"},
+	} {
+		if got := Address(tt.addr).String(); got != tt.want {
+			t.Errorf("Address(%q) = %q, want %q", tt.addr, got, tt.want)
+		}
+	}
+}
+
 func TestParseLevel(t *testing.T) {
 	for _, tt := range []struct {
 		input string
@@ -50,6 +68,9 @@ func (s *countedStringer) String() string {
 func TestDisabledDebugSkipsFormatting(t *testing.T) {
 	var buf bytes.Buffer
 	t.Cleanup(Configure(&buf, slog.LevelInfo, "txt"))
+	if DebugEnabled() {
+		t.Error("debug enabled at info level")
+	}
 	var value countedStringer
 	Debugf("value=%s", &value)
 	if value.calls != 0 || buf.Len() != 0 {

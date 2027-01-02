@@ -316,7 +316,7 @@ func main() {
 	}
 
 	log.Infof("Providing metrics at %s%s", *listenAddress, *metricPath)
-	log.Debugf("Configured redis addr: %#v", *redisAddr)
+	log.Debugf("Configured redis addr: %q", log.Address(*redisAddr))
 	server := &http.Server{
 		Addr:              *listenAddress,
 		Handler:           exp,

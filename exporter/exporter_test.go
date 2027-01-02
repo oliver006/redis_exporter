@@ -10,6 +10,7 @@ package exporter
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"testing"
@@ -72,6 +73,60 @@ func newTestExporter(t *testing.T, addr string, opts Options) *Exporter {
 		t.Fatalf("NewRedisExporter() failed: %v", err)
 	}
 	return e
+}
+
+func TestOptionsString(t *testing.T) {
+	const target = "redis://private-map-user@localhost:6379"
+	opts := Options{
+		Namespace:             "test",
+		User:                  "private-user",
+		Password:              "private-password",
+		PasswordMap:           map[string]string{target: "private-map-password"},
+		BasicAuthUsername:     "private-http-user",
+		BasicAuthPassword:     "private-http-password",
+		BasicAuthHashPassword: "private-hash",
+		RedisPwdFile:          "passwords.json",
+		ClientCertFile:        "client.crt",
+		ClientKeyFile:         "client.key",
+		CaCertFile:            "ca.crt",
+		LuaScript:             map[string][]byte{"test.lua": []byte("return 1")},
+	}
+
+	got := opts.String()
+	if strings.Contains(got, "private-") {
+		t.Fatal("Options.String exposed credentials")
+	}
+	for _, want := range []string{
+		"exporter.Options{", `Namespace:"test"`, `RedisPwdFile:"passwords.json"`,
+		`ClientCertFile:"client.crt"`, `ClientKeyFile:"client.key"`, `CaCertFile:"ca.crt"`,
+		fmt.Sprintf("LuaScript:%#v", opts.LuaScript),
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Options.String missing %s", want)
+		}
+	}
+	if fmt.Sprint(opts) != got || fmt.Sprintf("%#v", opts) != got || fmt.Sprintf("%#v", &opts) != got {
+		t.Error("fmt bypassed Options redaction")
+	}
+
+	for _, format := range []string{"txt", "json"} {
+		t.Run(format, func(t *testing.T) {
+			var logs strings.Builder
+			t.Cleanup(log.Configure(&logs, slog.LevelDebug, format))
+			e := newTestExporter(t, "redis://private-pass@localhost:6379", opts)
+			if e.options.Password != "private-password" || e.options.PasswordMap[target] != "private-map-password" {
+				t.Error("logging changed Redis credentials")
+			}
+			if strings.Contains(logs.String(), "private-") {
+				t.Error("debug log exposed credentials")
+			}
+			for _, want := range []string{"NewRedisExporter options: exporter.Options{", "passwords.json", "test.lua", "redis://localhost:6379"} {
+				if !strings.Contains(logs.String(), want) {
+					t.Errorf("debug log missing %s", want)
+				}
+			}
+		})
+	}
 }
 
 func requireTestURI(t *testing.T, env string) string {
