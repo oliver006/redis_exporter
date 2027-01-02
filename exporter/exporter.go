@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -52,125 +53,95 @@ type Exporter struct {
 	buildInfo BuildInfo
 }
 
+// Options controls the exporter. Only fields tagged log:"show" are logged as-is.
+// "mask" hides nonempty strings and "empty" displays an empty map.
 type Options struct {
-	User                           string
-	Password                       string
-	Namespace                      string
-	PasswordMap                    map[string]string
-	ConfigCommandName              string
-	CheckKeys                      string
-	CheckSingleKeys                string
-	CheckStreams                   string
-	CheckSingleStreams             string
-	StreamsExcludeConsumerMetrics  bool
-	CheckKeysBatchSize             int64
-	CheckKeyGroups                 string
-	MaxDistinctKeyGroups           int64
-	CountKeys                      string
-	LuaScript                      map[string][]byte
-	LuaScriptReadOnly              bool
-	ClientCertFile                 string
-	ClientKeyFile                  string
-	CaCertFile                     string
-	TLSServerName                  string
-	InclConfigMetrics              bool
-	InclModulesMetrics             bool
-	InclSearchIndexesMetrics       bool
-	InclClusterSlotStats           bool
-	InclKeysizesMetrics            bool
-	InclSentinelPeerInfo           bool
-	CheckSearchIndexes             string
-	DisableExportingKeyValues      bool
-	ExcludeLatencyHistogramMetrics bool
-	ExcludeSlowlogMetrics          bool
-	ExcludeCommandlogMetrics       bool
-	RedactConfigMetrics            bool
-	InclSystemMetrics              bool
-	InclRdbFileSizeMetric          bool
-	SkipTLSVerification            bool
-	SetClientName                  bool
-	IsTile38                       bool
-	IsCluster                      bool
-	ClusterDiscoverHostnames       bool
-	ExportClientList               bool
-	ExportClientsInclPort          bool
-	ExportClientIdleThreshold      int64
-	ConnectionTimeouts             time.Duration
-	MetricsPath                    string
-	RedisMetricsOnly               bool
-	PingOnConnect                  bool
-	RedisPwdFile                   string
-	Registry                       *prometheus.Registry
-	BuildInfo                      BuildInfo
-	BasicAuthUsername              string
-	BasicAuthPassword              string
-	BasicAuthHashPassword          string
-	SkipCheckKeysForRoleMaster     bool
-	InclMetricsForEmptyDatabases   bool
-	AppendInstanceRoleLabel        bool
-	DisableScrapeEndpoint          bool
+	User                           string               `log:"mask"`
+	Password                       string               `log:"mask"`
+	Namespace                      string               `log:"show"`
+	PasswordMap                    map[string]string    `log:"empty"`
+	ConfigCommandName              string               `log:"show"`
+	CheckKeys                      string               `log:"show"`
+	CheckSingleKeys                string               `log:"show"`
+	CheckStreams                   string               `log:"show"`
+	CheckSingleStreams             string               `log:"show"`
+	StreamsExcludeConsumerMetrics  bool                 `log:"show"`
+	CheckKeysBatchSize             int64                `log:"show"`
+	CheckKeyGroups                 string               `log:"show"`
+	MaxDistinctKeyGroups           int64                `log:"show"`
+	CountKeys                      string               `log:"show"`
+	LuaScript                      map[string][]byte    `log:"show"`
+	LuaScriptReadOnly              bool                 `log:"show"`
+	ClientCertFile                 string               `log:"show"`
+	ClientKeyFile                  string               `log:"show"`
+	CaCertFile                     string               `log:"show"`
+	TLSServerName                  string               `log:"show"`
+	InclConfigMetrics              bool                 `log:"show"`
+	InclModulesMetrics             bool                 `log:"show"`
+	InclSearchIndexesMetrics       bool                 `log:"show"`
+	InclClusterSlotStats           bool                 `log:"show"`
+	InclKeysizesMetrics            bool                 `log:"show"`
+	InclSentinelPeerInfo           bool                 `log:"show"`
+	CheckSearchIndexes             string               `log:"show"`
+	DisableExportingKeyValues      bool                 `log:"show"`
+	ExcludeLatencyHistogramMetrics bool                 `log:"show"`
+	ExcludeSlowlogMetrics          bool                 `log:"show"`
+	ExcludeCommandlogMetrics       bool                 `log:"show"`
+	RedactConfigMetrics            bool                 `log:"show"`
+	InclSystemMetrics              bool                 `log:"show"`
+	InclRdbFileSizeMetric          bool                 `log:"show"`
+	SkipTLSVerification            bool                 `log:"show"`
+	SetClientName                  bool                 `log:"show"`
+	IsTile38                       bool                 `log:"show"`
+	IsCluster                      bool                 `log:"show"`
+	ClusterDiscoverHostnames       bool                 `log:"show"`
+	ExportClientList               bool                 `log:"show"`
+	ExportClientsInclPort          bool                 `log:"show"`
+	ExportClientIdleThreshold      int64                `log:"show"`
+	ConnectionTimeouts             time.Duration        `log:"show"`
+	MetricsPath                    string               `log:"show"`
+	RedisMetricsOnly               bool                 `log:"show"`
+	PingOnConnect                  bool                 `log:"show"`
+	RedisPwdFile                   string               `log:"show"`
+	Registry                       *prometheus.Registry `log:"show"`
+	BuildInfo                      BuildInfo            `log:"show"`
+	BasicAuthUsername              string               `log:"mask"`
+	BasicAuthPassword              string               `log:"mask"`
+	BasicAuthHashPassword          string               `log:"mask"`
+	SkipCheckKeysForRoleMaster     bool                 `log:"show"`
+	InclMetricsForEmptyDatabases   bool                 `log:"show"`
+	AppendInstanceRoleLabel        bool                 `log:"show"`
+	DisableScrapeEndpoint          bool                 `log:"show"`
 }
 
-// String lists the settings to log explicitly. New fields stay private by default.
-func (o Options) String() string {
-	masked := func(set bool) string {
-		if set {
-			return "<redacted>"
+// logString builds a separate value so untagged fields stay private by default.
+func (o Options) logString() string {
+	// Keep the original type name in %#v without calling GoString recursively.
+	type plain Options
+	type Options plain
+	var safe Options
+	src, dst := reflect.ValueOf(o), reflect.ValueOf(&safe).Elem()
+	for i := range src.NumField() {
+		field := src.Type().Field(i)
+		switch field.Tag.Get("log") {
+		case "show":
+			dst.Field(i).Set(src.Field(i))
+		case "mask":
+			if !src.Field(i).IsZero() {
+				dst.Field(i).SetString("<redacted>")
+			}
+		case "empty":
+			dst.Field(i).Set(reflect.MakeMap(field.Type))
 		}
-		return ""
 	}
-
-	var b strings.Builder
-	fmt.Fprintf(&b, "exporter.Options{User:%#v, Password:%#v, Namespace:%#v, PasswordMap:map[string]string{}, ",
-		masked(o.User != ""), masked(o.Password != ""), o.Namespace)
-	fmt.Fprintf(&b, "ConfigCommandName:%#v, CheckKeys:%#v, CheckSingleKeys:%#v, ",
-		o.ConfigCommandName, o.CheckKeys, o.CheckSingleKeys)
-	fmt.Fprintf(&b, "CheckStreams:%#v, CheckSingleStreams:%#v, ", o.CheckStreams, o.CheckSingleStreams)
-	fmt.Fprintf(&b, "StreamsExcludeConsumerMetrics:%#v, CheckKeysBatchSize:%#v, ",
-		o.StreamsExcludeConsumerMetrics, o.CheckKeysBatchSize)
-	fmt.Fprintf(&b, "CheckKeyGroups:%#v, MaxDistinctKeyGroups:%#v, CountKeys:%#v, ",
-		o.CheckKeyGroups, o.MaxDistinctKeyGroups, o.CountKeys)
-	fmt.Fprintf(&b, "LuaScript:%#v, LuaScriptReadOnly:%#v, ", o.LuaScript, o.LuaScriptReadOnly)
-	fmt.Fprintf(&b, "ClientCertFile:%#v, ClientKeyFile:%#v, CaCertFile:%#v, ",
-		o.ClientCertFile, o.ClientKeyFile, o.CaCertFile)
-	fmt.Fprintf(&b, "TLSServerName:%#v, InclConfigMetrics:%#v, InclModulesMetrics:%#v, ",
-		o.TLSServerName, o.InclConfigMetrics, o.InclModulesMetrics)
-	fmt.Fprintf(&b, "InclSearchIndexesMetrics:%#v, InclClusterSlotStats:%#v, ",
-		o.InclSearchIndexesMetrics, o.InclClusterSlotStats)
-	fmt.Fprintf(&b, "InclKeysizesMetrics:%#v, InclSentinelPeerInfo:%#v, ", o.InclKeysizesMetrics, o.InclSentinelPeerInfo)
-	fmt.Fprintf(&b, "CheckSearchIndexes:%#v, DisableExportingKeyValues:%#v, ",
-		o.CheckSearchIndexes, o.DisableExportingKeyValues)
-	fmt.Fprintf(&b, "ExcludeLatencyHistogramMetrics:%#v, ExcludeSlowlogMetrics:%#v, ",
-		o.ExcludeLatencyHistogramMetrics, o.ExcludeSlowlogMetrics)
-	fmt.Fprintf(&b, "ExcludeCommandlogMetrics:%#v, RedactConfigMetrics:%#v, ",
-		o.ExcludeCommandlogMetrics, o.RedactConfigMetrics)
-	fmt.Fprintf(&b, "InclSystemMetrics:%#v, InclRdbFileSizeMetric:%#v, ", o.InclSystemMetrics, o.InclRdbFileSizeMetric)
-	fmt.Fprintf(&b, "SkipTLSVerification:%#v, SetClientName:%#v, IsTile38:%#v, IsCluster:%#v, ",
-		o.SkipTLSVerification, o.SetClientName, o.IsTile38, o.IsCluster)
-	fmt.Fprintf(&b, "ClusterDiscoverHostnames:%#v, ExportClientList:%#v, ", o.ClusterDiscoverHostnames, o.ExportClientList)
-	fmt.Fprintf(&b, "ExportClientsInclPort:%#v, ExportClientIdleThreshold:%#v, ",
-		o.ExportClientsInclPort, o.ExportClientIdleThreshold)
-	fmt.Fprintf(&b, "ConnectionTimeouts:%#v, MetricsPath:%#v, RedisMetricsOnly:%#v, ",
-		o.ConnectionTimeouts, o.MetricsPath, o.RedisMetricsOnly)
-	fmt.Fprintf(&b, "PingOnConnect:%#v, RedisPwdFile:%#v, ", o.PingOnConnect, o.RedisPwdFile)
-	// Keep the registry pointer in the log without traversing the registry.
-	if o.Registry == nil {
-		fmt.Fprintf(&b, "Registry:%#v, ", o.Registry)
-	} else {
-		fmt.Fprintf(&b, "Registry:(%T)(%p), ", o.Registry, o.Registry)
-	}
-	fmt.Fprintf(&b, "BuildInfo:%#v, BasicAuthUsername:%#v, ", o.BuildInfo, masked(o.BasicAuthUsername != ""))
-	fmt.Fprintf(&b, "BasicAuthPassword:%#v, BasicAuthHashPassword:%#v, ",
-		masked(o.BasicAuthPassword != ""), masked(o.BasicAuthHashPassword != ""))
-	fmt.Fprintf(&b, "SkipCheckKeysForRoleMaster:%#v, InclMetricsForEmptyDatabases:%#v, ",
-		o.SkipCheckKeysForRoleMaster, o.InclMetricsForEmptyDatabases)
-	fmt.Fprintf(&b, "AppendInstanceRoleLabel:%#v, DisableScrapeEndpoint:%#v}",
-		o.AppendInstanceRoleLabel, o.DisableScrapeEndpoint)
-	return b.String()
+	return fmt.Sprintf("%#v", safe)
 }
+
+// String formats the options without credentials.
+func (o Options) String() string { return o.logString() }
 
 // GoString keeps %#v from bypassing String and dumping credentials.
-func (o Options) GoString() string { return o.String() }
+func (o Options) GoString() string { return o.logString() }
 
 func getInstanceRoleFromInfo(info string) string {
 	for line := range strings.SplitSeq(info, "\n") {
@@ -186,7 +157,7 @@ func getInstanceRoleFromInfo(info string) string {
 // NewRedisExporter returns a new exporter of Redis metrics.
 func NewRedisExporter(uri string, opts Options) (*Exporter, error) {
 	if log.DebugEnabled() {
-		log.Debugf("NewRedisExporter options: %s", opts.String())
+		log.Debugf("NewRedisExporter options: %s", opts.logString())
 	}
 
 	switch {

@@ -113,7 +113,9 @@ func TestOptionsString(t *testing.T) {
 		t.Fatal("Options.String exposed credentials")
 	}
 	for _, want := range []string{
-		"exporter.Options{", `Namespace:"test"`, `RedisPwdFile:"passwords.json"`,
+		`User:"<redacted>", Password:"<redacted>", Namespace:"test", PasswordMap:map[string]string{}`,
+		`BasicAuthUsername:"<redacted>", BasicAuthPassword:"<redacted>", BasicAuthHashPassword:"<redacted>"`,
+		`RedisPwdFile:"passwords.json"`,
 		`ClientCertFile:"client.crt"`, `ClientKeyFile:"client.key"`, `CaCertFile:"ca.crt"`,
 		fmt.Sprintf("LuaScript:%#v", opts.LuaScript),
 	} {
