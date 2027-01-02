@@ -2,6 +2,7 @@ package exporter
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math/rand"
@@ -10,9 +11,13 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/oliver006/redigo/redis"
 )
 
 func TestHTTPScrapeMetricsEndpoints(t *testing.T) {
@@ -268,6 +273,125 @@ func TestDiscoverClusterNodesInvalidAddress(t *testing.T) {
 	if got, want := w.Body.String(), "Couldn't connect to redis cluster: invalid redis address: invalid port\n"; got != want {
 		t.Errorf("body = %q; want %q", got, want)
 	}
+}
+
+func TestIPv6Cluster(t *testing.T) {
+	uri := requireTestURI(t, "TEST_REDIS_IPV6_CLUSTER_URI")
+	e := newTestExporter(t, uri, Options{Namespace: "test", IsCluster: true, ConnectionTimeouts: 5 * time.Second})
+	ts := httptest.NewServer(e)
+	defer ts.Close()
+
+	// SET directly on each owner, without following redirects. The hash tags
+	// select slots 5061, 6469 and 12182 in redis-cli's three-primary layout.
+	keys := []string{"ipv6:{bar}", "ipv6:{zap}", "ipv6:{foo}"}
+	values := []string{"1", "22", "333"}
+	targets, primaries := setupIPv6ClusterKeys(t, keys, values)
+
+	body := downloadURL(t, ts.URL+"/discover-cluster-nodes", http.StatusOK)
+	var groups []struct{ Targets []string }
+	if json.Unmarshal([]byte(body), &groups) != nil || len(groups) != 1 {
+		t.Fatalf("invalid discovery response: %s", body)
+	}
+	slices.Sort(groups[0].Targets)
+	if !slices.Equal(groups[0].Targets, targets) {
+		t.Fatalf("discovered %v, want %v", groups[0].Targets, targets)
+	}
+
+	// A failed MOVED can drop individual samples even when redis_up is 1.
+	before := movedCount(t, primaries)
+	for _, target := range groups[0].Targets {
+		query := url.Values{"target": {target}, "check-single-keys": {strings.Join(keys, ",")}}
+		body := downloadURL(t, ts.URL+"/scrape?"+query.Encode(), http.StatusOK)
+		lines := strings.Split(body, "\n")
+		if !slices.Contains(lines, "test_up 1") {
+			t.Fatalf("%s scrape missing test_up 1", target)
+		}
+		for i, key := range keys {
+			for _, want := range []string{
+				fmt.Sprintf(`test_key_value{db="db0",key="%s"} %s`, key, values[i]),
+				fmt.Sprintf(`test_key_size{db="db0",key="%s"} %d`, key, len(values[i])),
+			} {
+				if !slices.Contains(lines, want) {
+					t.Errorf("%s missing %s", target, want)
+				}
+			}
+		}
+	}
+	redirects := movedCount(t, primaries) - before
+	if redirects <= 0 {
+		t.Fatal("scrapes did not exercise a MOVED redirect")
+	}
+	t.Logf("Redis reported %d MOVED redirects during scrapes", redirects)
+}
+
+func setupIPv6ClusterKeys(t *testing.T, keys, values []string) ([]string, []redis.Conn) {
+	t.Helper()
+	var targets []string
+	var primaries []redis.Conn
+	deadline := time.Now().Add(30 * time.Second)
+	for i, key := range keys {
+		target := fmt.Sprintf("redis://[::1]:%d", 19000+i)
+		c, err := redis.DialURL(target, redis.DialReadTimeout(5*time.Second))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		for {
+			info, err := redis.String(c.Do("CLUSTER", "INFO"))
+			if err != nil || time.Now().After(deadline) {
+				t.Fatalf("%s cluster not ready: %v, %s", target, err, info)
+			}
+			if strings.Contains(info, "cluster_state:ok") && strings.Contains(info, "cluster_slots_ok:16384") {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		if _, err := redis.String(c.Do("SET", key, values[i], "NX")); err != nil {
+			t.Fatalf("%s SET %s: %v", target, key, err)
+		}
+		t.Cleanup(func() { _, _ = c.Do("DEL", key) })
+		targets = append(targets, target)
+		primaries = append(primaries, c)
+	}
+
+	// Check the addresses redisc dials (SLOTS) independently of the
+	// advertised discovery URLs (NODES).
+	slots, err := redis.Values(primaries[0].Do("CLUSTER", "SLOTS"))
+	if err != nil || len(slots) != len(targets) {
+		t.Fatalf("CLUSTER SLOTS: %v, %v", slots, err)
+	}
+	for i, slot := range slots {
+		fields, err := redis.Values(slot, nil)
+		if err != nil || len(fields) < 3 {
+			t.Fatalf("invalid slot range: %v", slot)
+		}
+		node, _ := redis.Values(fields[2], nil)
+		var host string
+		var port int
+		if _, err := redis.Scan(node, &host, &port); err != nil || host != "::1" || port != 19000+i {
+			t.Fatalf("slot range %d: got %v, want %s", i, node, targets[i])
+		}
+	}
+	return targets, primaries
+}
+
+func movedCount(t *testing.T, primaries []redis.Conn) int {
+	t.Helper()
+	total := 0
+	for _, c := range primaries {
+		info, err := redis.String(c.Do("INFO", "errorstats"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, count, ok := strings.Cut(info, "errorstat_MOVED:count="); ok {
+			var n int
+			if _, err := fmt.Sscan(count, &n); err != nil {
+				t.Fatal(err)
+			}
+			total += n
+		}
+	}
+	return total
 }
 
 func TestHttpDiscoverClusterNodesHandlers(t *testing.T) {

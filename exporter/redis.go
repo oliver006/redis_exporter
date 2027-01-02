@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gomodule/redigo/redis"
-	"github.com/mna/redisc"
+	"github.com/oliver006/redigo/redis"
+	"github.com/oliver006/redisc"
 	log "github.com/sirupsen/logrus"
 )
 

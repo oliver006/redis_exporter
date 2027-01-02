@@ -34,6 +34,15 @@ test-certs:
 
 .PHONY: test
 test:
+	set -e; \
+	if [ "$$(uname -s)" = Linux ]; then \
+		project=redis-exporter-ipv6-$$$$; \
+		trap '$(DOCKER_COMPOSE) -p "$$project" --profile ipv6 down -v' EXIT; \
+		$(DOCKER_COMPOSE) -p "$$project" up --wait redis-ipv6-0 redis-ipv6-1 redis-ipv6-2; \
+		timeout 60 $(DOCKER_COMPOSE) -p "$$project" exec -T redis-ipv6-0 \
+			redis-cli --cluster create ::1:19000 ::1:19001 ::1:19002 --cluster-yes; \
+		export TEST_REDIS_IPV6_CLUSTER_URI='redis://[::1]:19000'; \
+	fi; \
 	TEST_REDIS_URI="redis://localhost:6379" \
 	TEST_REDIS_CONNECTION_URI="redis://localhost:16391" \
 	TEST_REDIS_UNIX_URI="unix:///tmp/redis-exporter-connection-tests/redis.sock" \

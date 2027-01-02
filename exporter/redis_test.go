@@ -24,6 +24,11 @@ func (c *queuedRedisConn) Send(string, ...any) error { return nil }
 func (c *queuedRedisConn) Flush() error              { return nil }
 
 func (c *queuedRedisConn) Do(commandName string, args ...any) (any, error) {
+	// Redigo drains pending replies with Do("") before running a script.
+	// Send is a no-op here, so there is no pipeline to drain.
+	if commandName == "" {
+		return nil, nil
+	}
 	c.calls = append(c.calls, append([]any{commandName}, args...))
 	return c.Receive()
 }

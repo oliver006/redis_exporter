@@ -144,6 +144,28 @@ services:
     ports:
       - 18000-18005:18000-18005
 
+  # The Linux test process must reach the literal ::1 advertised by Redis.
+  # Redis uses the data port + 10000 for the cluster bus (29000-29002).
+  redis-ipv6-0: &redis-ipv6
+    profiles: [ipv6]
+    image: redis:7.4
+    network_mode: host
+    user: redis
+    environment: [PORT=19000]
+    command: sh -c 'exec redis-server --bind ::1 --port $$PORT --cluster-enabled yes --cluster-announce-ip ::1'
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -h ::1 -p $$PORT ping | grep -qx PONG"]
+      interval: 1s
+      retries: 15
+
+  redis-ipv6-1:
+    <<: *redis-ipv6
+    environment: [PORT=19001]
+
+  redis-ipv6-2:
+    <<: *redis-ipv6
+    environment: [PORT=19002]
+
   valkey9-cluster-databases:
     image: oliver006/valkey-cluster:9.1.1-r1
     environment:

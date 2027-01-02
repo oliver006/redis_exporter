@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gomodule/redigo/redis"
-	"github.com/mna/redisc"
+	"github.com/oliver006/redigo/redis"
+	"github.com/oliver006/redisc"
 )
 
 func TestClusterDatabaseCount(t *testing.T) {
